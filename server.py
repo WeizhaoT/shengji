@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from advanced_ai import (
+    SHENGJI_BOT_VERSION,
     ai_dh_expose,
     ai_dh_play,
     ai_dh_trade,
@@ -41,6 +42,7 @@ from shengji_engine import ShengjiConfig, ShengjiRoom, SPhase, call_strength, le
 
 STATIC_DIR = Path(__file__).parent / "static"
 LOGS_DIR = Path(__file__).parent / "logs"
+SJ_PLAY_BUDGET = 1.6 if SHENGJI_BOT_VERSION == "v2" else 2.2
 
 
 class _PlayLogger:
@@ -172,39 +174,44 @@ class BaseConnectionManager:
             self._lock_loop = loop
         return self._lock
 
+    @staticmethod
+    def _cancel_other_task(task: Optional[asyncio.Task]) -> None:
+        # A worker advancing the turn must finish its own outgoing sync,
+        # even if sending the next WebSocket message yields to the loop.
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
     def _cancel_turn_timer(self) -> None:
-        if self._turn_timer_task is not None and not self._turn_timer_task.done():
-            self._turn_timer_task.cancel()
+        self._cancel_other_task(self._turn_timer_task)
         self._turn_timer_task = None
         if hasattr(self.room, "turn_deadline_ts"):
             self.room.turn_deadline_ts = None
 
     def _cancel_call_timer(self) -> None:
         self._call_timer_gen += 1
-        if self._call_timer_task is not None and not self._call_timer_task.done():
-            self._call_timer_task.cancel()
+        self._cancel_other_task(self._call_timer_task)
         self._call_timer_task = None
         if hasattr(self.room, "call_deadline_ts"):
             self.room.call_deadline_ts = None
 
     def _cancel_auto_play_task(self) -> None:
-        if self._auto_play_task is not None and not self._auto_play_task.done():
-            self._auto_play_task.cancel()
+        self._cancel_other_task(self._auto_play_task)
         self._auto_play_task = None
 
     def _compute_auto_play_ids(self, seat: int) -> List[int]:
         if self.game_type == "shengji":
-            return ai_sj_play(self.room, seat)
+            return self._compute_ai_suggestion(seat, "PLAY")
         return ai_dh_play(self.room, seat)
 
     def _compute_ai_suggestion(self, seat: int, mode: str) -> List[int]:
         if self.game_type == "shengji":
+            view = clone_sj_view_for_ai(self.room, seat)
             if mode == "CALL":
-                return ai_sj_call(self.room, seat)
+                return ai_sj_call(view, seat)
             if mode == "BURY":
-                return ai_sj_bury(self.room, seat)
+                return ai_sj_bury(view, seat)
             if mode == "PLAY":
-                return ai_sj_play(self.room, seat)
+                return ai_sj_play(view, seat, SJ_PLAY_BUDGET)
             return []
         if mode == "TRADE":
             return ai_dh_trade(self.room, seat)
@@ -312,7 +319,7 @@ class BaseConnectionManager:
             info = self.room.seats[seat]
             if info is None or not info.auto_play:
                 return
-            ids = ai_sj_bury(self.room, seat)
+            ids = self._compute_ai_suggestion(seat, "BURY")
             ok, err = self.room.submit_bury(seat, ids, frame_id=self.room.frame_id, action_id=f"auto-bury-{epoch}")
             if not ok:
                 return
@@ -346,7 +353,7 @@ class BaseConnectionManager:
                 if ids:
                     await self._execute_auto_play_locked(seat, turn_seq, ids, reason)
                 return
-        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, 2.2)
+        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, SJ_PLAY_BUDGET)
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
             if (
@@ -393,7 +400,7 @@ class BaseConnectionManager:
                 if ids:
                     await self._execute_auto_play_locked(seat, turn_seq, ids, reason)
                 return
-        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, 2.2)
+        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, SJ_PLAY_BUDGET)
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
             if (
@@ -431,8 +438,7 @@ class BaseConnectionManager:
         self._cancel_auto_play_task()
         self._cancel_turn_timer()
         self._cancel_call_timer()
-        if self._frame_task is not None and not self._frame_task.done():
-            self._frame_task.cancel()
+        self._cancel_other_task(self._frame_task)
         self._frame_task = None
 
     def _schedule_frame_task(self, coro) -> None:
@@ -1093,6 +1099,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
             "seated": sum(1 for s in room.seats if s is not None),
             "connections": len(self.sockets),
             "seats": seats_summary,
+            "botVersion": SHENGJI_BOT_VERSION,
             "trumpRank": room.trump_rank,
             "trumpSuit": room.trump_suit,
             "dealer": room.dealer,
@@ -1178,6 +1185,8 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 if mode == "PLAY" and turn_seq is not None and turn_seq != self.room.turn_seq:
                     return
                 if mode == "PLAY":
+                    if self.room.phase != SPhase.PLAYING or self.room.current_turn != seat:
+                        return
                     req_fid = self.room.frame_id
                     req_tseq = self.room.turn_seq
                     sj_view = clone_sj_view_for_ai(self.room, seat)
@@ -1389,8 +1398,18 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 return
             if self.room.frame_id != req_fid or self.room.frame_epoch != req_epoch:
                 return
-            # Re-verify call is still legal after the 2s wait (avoid stale REJECT if superseded)
-            if self._sj_call_meta(seat, card_ids) is None:
+            # New cards and a partner's declaration can make a still-legal
+            # overcall undesirable. Reconsider on the current player view.
+            info = self.room.seats[seat]
+            if info is None or info.player_id != conn_id or info.passed_call:
+                return
+            if self.room.phase not in (SPhase.DEALING, SPhase.CALLING):
+                return
+            if SHENGJI_BOT_VERSION == "v2":
+                card_ids = self._compute_ai_suggestion(seat, "CALL")
+            if not card_ids and self.room.phase != SPhase.CALLING:
+                return
+            if card_ids and self._sj_call_meta(seat, card_ids) is None:
                 return
             await self._send_json(
                 conn_id,
@@ -1411,11 +1430,15 @@ class ShengjiConnectionManager(BaseConnectionManager):
         req_tseq: int,
         sj_view: ShengjiRoom,
     ) -> None:
-        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, 2.2)
+        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, SJ_PLAY_BUDGET)
         async with self._get_lock():
             if conn_id not in self.sockets:
                 return
             if self.room.frame_id != req_fid or self.room.turn_seq != req_tseq:
+                return
+            info = self.room.seats[seat]
+            if (self.room.phase != SPhase.PLAYING or self.room.current_turn != seat
+                    or info is None or info.player_id != conn_id):
                 return
             await self._send_json(
                 conn_id,
@@ -1803,7 +1826,7 @@ if __name__ == "__main__":
             num_decks=args.decks,
             turn_timeout=args.turn_timeout,
         )
-        _default_stdout_log(f"Starting Shengji (升级) server on http://localhost:{args.port}")
+        _default_stdout_log(f"Starting Shengji (升级) server on http://localhost:{args.port} (bot {SHENGJI_BOT_VERSION})")
         _default_stdout_log(
             f"Config: decks={cfg.num_decks}, kitty={cfg.kitty_size}, threshold={cfg.score_threshold}, step={cfg.score_step}, grace={args.grace}s, turnTimeout={args.turn_timeout}s"
         )

@@ -21,6 +21,7 @@ Features:
 """
 from __future__ import annotations
 
+import os
 import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -620,18 +621,20 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 32, max_hori
     return [c.card_id for c in best_action]
 
 
-# =====================================================================
+# Keep the original player available for comparisons and quick rollback.
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v2").strip().lower()
+if SHENGJI_BOT_VERSION == "v2":
+    import shengji_bot as _sj
+elif SHENGJI_BOT_VERSION == "v1":
+    import shengji_ai as _sj
+else:
+    raise ValueError("SHENGJI_BOT_VERSION must be v1 or v2")
 
-# =====================================================================
-# Shengji Advanced AI v2 (SO-ISMCTS + Bayesian + Pro Heuristics)
-# =====================================================================
-from shengji_ai import (  # noqa: E402,F401
-    _sj_lead_candidates,
-    _sj_sample_worlds,
-    _sj_unseen_pool,
-    ai_sj_bury,
-    ai_sj_call,
-    ai_sj_play,
-    clone_sj_view_for_ai,
-    decode_partner_signals,
-)
+ai_sj_call = _sj.ai_sj_call
+ai_sj_bury = _sj.ai_sj_bury
+ai_sj_play = _sj.ai_sj_play
+clone_sj_view_for_ai = _sj.clone_sj_view_for_ai
+decode_partner_signals = _sj.decode_partner_signals
+_sj_lead_candidates = _sj._sj_lead_candidates
+_sj_sample_worlds = _sj._sj_sample_worlds
+_sj_unseen_pool = _sj._sj_unseen_pool
