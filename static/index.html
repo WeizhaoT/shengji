@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>拱猪牵羊 / Double Hearts</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body class="mode-welcome">
+  <div id="test-badge" class="hidden"></div>
+  <button type="button" id="god-badge" class="hidden" title="点击展开/收起上帝视角手牌">👁 上帝模式</button>
+  <div id="god-panel" class="hidden">
+    <div id="god-panel-header">
+      <span id="god-panel-title">👁 上帝模式 · 其他玩家手牌</span>
+      <button type="button" id="god-panel-close" title="收起">×</button>
+    </div>
+    <div id="god-panel-body"></div>
+  </div>
+  <div id="lang-switch" title="Switch Language / 切换语言">
+    <button type="button" data-lang="zh" class="lang-btn">中文</button>
+    <button type="button" data-lang="en" class="lang-btn">EN</button>
+  </div>
+
+  <!-- Connection status banner (only shown while reconnecting) -->
+  <div id="conn-banner" class="hidden"></div>
+
+  <!-- FullWindowLayout wrapper (20px padding all sides) -->
+  <div id="full-window">
+
+    <!-- ==================== WELCOME PANEL ==================== -->
+    <div id="welcome-panel">
+      <div id="welcome-table-wrap">
+        <img id="welcome-table-img" src="/static/assets/card_table.png" alt="table" draggable="false" />
+      </div>
+
+      <!-- 4 seats matching WelcomeLayout.ALLSEATS = [SSEAT(0), ESEAT(1), NSEAT(2), WSEAT(3)] -->
+      <div class="seat-panel" id="seat-0" data-seat="0">
+        <div class="seat-avatar empty"></div>
+        <div class="seat-name hidden"></div>
+        <button type="button" class="sit-btn" data-seat="0"></button>
+      </div>
+      <div class="seat-panel" id="seat-1" data-seat="1">
+        <div class="seat-avatar empty"></div>
+        <div class="seat-name hidden"></div>
+        <button type="button" class="sit-btn" data-seat="1"></button>
+      </div>
+      <div class="seat-panel" id="seat-2" data-seat="2">
+        <div class="seat-avatar empty"></div>
+        <div class="seat-name hidden"></div>
+        <button type="button" class="sit-btn" data-seat="2"></button>
+      </div>
+      <div class="seat-panel" id="seat-3" data-seat="3">
+        <div class="seat-avatar empty"></div>
+        <div class="seat-name hidden"></div>
+        <button type="button" class="sit-btn" data-seat="3"></button>
+      </div>
+
+      <div id="seat-err-label"></div>
+
+      <div id="name-label"></div>
+      <input id="name-field" type="text" maxlength="24" autocomplete="off" spellcheck="false" />
+      <div id="name-err-label"></div>
+
+      <div id="avatar-label"></div>
+      <div id="avatar-grid"></div>
+      <img id="avatar-indicator" src="/static/assets/Avatars/indicator.png" alt="" draggable="false" />
+    </div>
+
+    <!-- ==================== POKER GAME PANEL ==================== -->
+    <div id="game-panel" class="hidden">
+
+      <!-- Top-left LegendPanel (200x160) -->
+      <div id="legend-panel" class="bg-rect bg-light-yellow">
+        <div class="panel-title" id="legend-title"></div>
+        <div class="legend-hdivider"></div>
+        <div class="legend-row" style="top: 30px;">
+          <span class="legend-sym" style="color: var(--heart-color);">♥<span style="color: var(--heart-color);">X</span></span>
+          <span class="legend-lbl" id="legend-base"></span>
+        </div>
+        <div class="legend-row" style="top: 55px;">
+          <span class="legend-sym"><span style="color: var(--heart-color);">♥</span><span style="color: var(--doubled-color);">X</span></span>
+          <span class="legend-lbl" id="legend-2x"></span>
+        </div>
+        <div class="legend-row" style="top: 80px;">
+          <span class="legend-sym"><span style="color: var(--heart-color);">♥</span><span style="color: var(--quadrupled-color);">X</span></span>
+          <span class="legend-lbl" id="legend-4x"></span>
+        </div>
+      </div>
+
+      <!-- Top RulePanel (200x160) -->
+      <div id="rule-panel" class="bg-rect bg-light-yellow">
+        <div class="panel-title" id="rule-title"></div>
+        <div class="rule-hdivider"></div>
+        <div class="rule-vdivider"></div>
+        <div class="rule-cell rule-left" id="rule-dtrans" style="top: 30px; color: var(--club-color);"></div>
+        <div class="rule-cell rule-right" id="rule-trans" style="top: 30px; color: var(--club-color);"></div>
+        <div class="rule-cell rule-left" id="rule-sheep" style="top: 55px; color: var(--diamond-color);"></div>
+        <div class="rule-cell rule-right" id="rule-jh" style="top: 55px; color: var(--heart-color);"></div>
+        <div class="rule-cell rule-left" id="rule-pig" style="top: 80px; color: var(--spade-color);"></div>
+        <div class="rule-cell rule-right" id="rule-qh" style="top: 80px; color: var(--heart-color);"></div>
+        <div class="rule-cell rule-left" id="rule-h24" style="top: 105px; color: var(--heart-color);"></div>
+        <div class="rule-cell rule-right" id="rule-kh" style="top: 105px; color: var(--heart-color);"></div>
+        <div class="rule-cell rule-left" id="rule-h5t" style="top: 130px; color: var(--heart-color);"></div>
+        <div class="rule-cell rule-right" id="rule-ah" style="top: 130px; color: var(--heart-color);"></div>
+      </div>
+
+      <!-- Top-right Speaker (60x60) -->
+      <button type="button" id="speaker-btn" class="bg-rect bg-gray" aria-label="Toggle Sound">🔊</button>
+      <button type="button" id="dh-auto-btn" class="dh-hud-btn">托管</button>
+      <div id="dh-timer-pill" class="dh-timer-pill hidden">⏱ 0s</div>
+      <div id="dh-end-hands" class="hidden">
+        <div id="dh-end-north" class="dh-end-edge dh-end-top"></div>
+        <div id="dh-end-west" class="dh-end-edge dh-end-side left"></div>
+        <div class="dh-end-center-spacer"></div>
+        <div id="dh-end-east" class="dh-end-edge dh-end-side right"></div>
+        <div id="dh-end-south" class="dh-end-edge dh-end-bottom"></div>
+        <button type="button" id="dh-end-ready-btn" class="dh-end-ready-btn hidden">准备下一局</button>
+      </div>
+
+      <!-- 4 PlayerPanels (rel 0=South, 1=East, 2=North, 3=West) -->
+      <div class="player-panel" id="player-0">
+        <div class="player-tscore"></div>
+        <div class="player-avatar empty"></div>
+        <div class="player-name"></div>
+      </div>
+      <div class="player-panel" id="player-1">
+        <div class="player-tscore"></div>
+        <div class="player-avatar empty"></div>
+        <div class="player-name"></div>
+      </div>
+      <div class="player-panel" id="player-2">
+        <div class="player-tscore"></div>
+        <div class="player-avatar empty"></div>
+        <div class="player-name"></div>
+      </div>
+      <div class="player-panel" id="player-3">
+        <div class="player-tscore"></div>
+        <div class="player-avatar empty"></div>
+        <div class="player-name"></div>
+      </div>
+
+      <!-- 4 AssetPanels (200x200) -->
+      <div class="asset-panel" id="asset-0"></div>
+      <div class="asset-panel" id="asset-1"></div>
+      <div class="asset-panel" id="asset-2"></div>
+      <div class="asset-panel" id="asset-3"></div>
+
+      <!-- CenterPanel (PokerTableLayout) -->
+      <div id="center-panel">
+        <!-- 4 TableSectionPanels (700x180) -->
+        <div class="table-section" id="sec-0" data-rel="0">
+          <div class="sec-text hidden"></div>
+        </div>
+        <div class="table-section" id="sec-1" data-rel="1">
+          <div class="sec-text hidden"></div>
+        </div>
+        <div class="table-section" id="sec-2" data-rel="2">
+          <div class="sec-text hidden"></div>
+        </div>
+        <div class="table-section" id="sec-3" data-rel="3">
+          <div class="sec-text hidden"></div>
+        </div>
+
+        <!-- Trade Arrows container (populated dynamically for gap 1,2,3 x seat 0..3) -->
+        <div id="arrows-layer"></div>
+
+        <!-- Helper / Exposure / Pass Labels -->
+        <div id="helper-label" class="label-with-bg bg-rect bg-gray hidden">
+          <div class="lwbg-text"></div>
+        </div>
+        <div id="big-helper-label" class="label-with-bg bg-rect bg-gray hidden">
+          <div class="lwbg-text"></div>
+        </div>
+        <div id="pass-label" class="label-with-bg bg-rect bg-gray hidden">
+          <div class="lwbg-text"></div>
+        </div>
+
+        <!-- Scoreboard (500x250) -->
+        <div id="scoreboard" class="bg-rect bg-gray hidden">
+          <div id="sb-title"></div>
+          <div class="sb-hdivider"></div>
+          <div class="sb-vdivider"></div>
+          <div id="sb-rows"></div>
+        </div>
+      </div>
+
+      <!-- HandPanel (700x200) -->
+      <div id="hand-panel">
+        <div id="hand-buttons">
+          <button type="button" id="mid-btn" class="game-btn hidden" disabled></button>
+          <button type="button" id="last-round-btn" class="game-btn hidden" disabled></button>
+        </div>
+        <div id="cards-panel"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/i18n.js"></script>
+  <script src="/static/js/card.js"></script>
+  <script src="/static/js/audio.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

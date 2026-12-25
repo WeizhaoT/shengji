@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# macOS
+.DS_Store
+
+# Local GUI preferences
+.gui_config.json
+
+# Rolling local play logs (keep .md ledgers and curated .json snapshots)
+logs/*.jsonl
+logs/*.log

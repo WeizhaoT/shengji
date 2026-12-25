@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Card Game Server Manager · 服务端管理</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --navy: #1e3c64;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --green: #16a34a;
+      --amber: #d97706;
+      --red: #dc2626;
+      --teal: #0f766e;
+      --mono: "Menlo", "Consolas", monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: var(--navy);
+      color: #f8fafc;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+    .hdr-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .summary-pill {
+      background: rgba(255, 255, 255, 0.14);
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #bfdbfe;
+    }
+    main {
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 16px 20px 30px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--navy);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title small {
+      font-weight: 500;
+      text-transform: none;
+      color: var(--muted);
+      letter-spacing: 0;
+    }
+    .form-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 10px 14px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .field input, .field select {
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 13px;
+      color: var(--text);
+      background: #fff;
+      min-width: 72px;
+    }
+    .field input:focus, .field select:focus {
+      outline: 2px solid rgba(37, 99, 235, 0.35);
+      border-color: var(--primary);
+    }
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: filter 0.1s, transform 0.05s;
+      white-space: nowrap;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn:hover:not(:disabled) { filter: brightness(0.94); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-amber { background: var(--amber); color: #fff; }
+    .btn-red { background: var(--red); color: #fff; }
+    .btn-teal { background: var(--teal); color: #fff; }
+    .btn-light { background: #e2e8f0; color: #0f172a; border-color: #cbd5e1; }
+    .btn-sm { padding: 4px 8px; font-size: 12px; border-radius: 6px; }
+
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 8px 9px;
+      border-bottom: 1px solid #e2e8f0;
+      text-align: center;
+      white-space: nowrap;
+    }
+    th {
+      background: #f8fafc;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 800;
+    }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: #f8fafc; }
+    tbody tr.selected { background: #dbeafe !important; }
+    .mono { font-family: var(--mono); font-size: 12px; }
+    .status-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .st-Running { background: #dcfce7; color: #166534; }
+    .st-Starting { background: #fef9c3; color: #854d0e; }
+    .st-Stopping { background: #ffedd5; color: #9a3412; }
+    .st-Stopped { background: #e2e8f0; color: #334155; }
+    .st-Error { background: #fee2e2; color: #991b1b; }
+    .ext-badge {
+      display: inline-block;
+      margin-left: 5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 800;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fcd34d;
+    }
+    .actions-cell { display: flex; gap: 4px; justify-content: center; }
+
+    .details-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 14px;
+    }
+    @media (max-width: 900px) {
+      .details-grid { grid-template-columns: 1fr; }
+    }
+    .log-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      padding: 10px 12px;
+      border-radius: 8px;
+      height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 0;
+    }
+    .empty-hint {
+      text-align: center;
+      color: var(--muted);
+      padding: 18px;
+      font-size: 13px;
+    }
+    #toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 9px 16px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 2000;
+    }
+    #toast.show { opacity: 1; }
+    #toast.err { background: #b91c1c; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1500;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 14px;
+      padding: 20px 22px;
+      width: min(480px, 100%);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .modal h2 { margin: 0 0 14px; font-size: 17px; color: var(--navy); }
+    .modal-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 14px;
+    }
+    .modal-grid .full { grid-column: 1 / -1; }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Card Game Server Manager · 多实例服务端管理</h1>
+    <div class="hdr-right">
+      <span class="summary-pill" id="summary-pill">0 instances · 0 running</span>
+      <button class="btn btn-red btn-sm" id="quit-btn" type="button">停止全部并退出</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Create New Instance -->
+    <section class="card">
+      <div class="card-title">
+        <span>新增服务器实例 (Create New Instance)</span>
+        <small>自动记住上次配置；每个实例独立端口与独立进程；启动管理器不会自动开启游戏服</small>
+      </div>
+      <div class="form-grid">
+        <label class="field">Game
+          <select id="c-game" style="width:190px">
+            <option value="double_hearts">DoubleHearts (拱猪牵羊)</option>
+            <option value="shengji">Shengji (升级)</option>
+          </select>
+        </label>
+        <label class="field">Name
+          <input id="c-name" type="text" placeholder="可选名称" style="width:130px" />
+        </label>
+        <label class="field">Port
+          <input id="c-port" type="number" min="1" max="65535" style="width:86px" />
+        </label>
+        <label class="field">Decks
+          <select id="c-decks" style="width:64px">
+            <option value="2">2</option>
+            <option value="1">1</option>
+          </select>
+        </label>
+        <label class="field">Grace (s)
+          <input id="c-grace" type="number" min="0" step="1" style="width:74px" />
+        </label>
+        <label class="field">Turn (s, &gt;120=∞)
+          <input id="c-turn" type="number" min="0" step="1" style="width:94px" />
+        </label>
+
+        <label class="field dh-only">Base Score
+          <input id="c-base" type="number" min="1" step="1" style="width:78px" />
+        </label>
+        <label class="field dh-only">Exp Mult
+          <input id="c-exp" type="number" min="0.1" step="0.1" style="width:74px" />
+        </label>
+        <label class="field dh-only">Get Mult
+          <input id="c-get" type="number" min="0.1" step="0.1" style="width:74px" />
+        </label>
+
+        <div style="display:flex; gap:8px; margin-left:auto;">
+          <button class="btn btn-light" id="btn-add" type="button">Add Only</button>
+          <button class="btn btn-green" id="btn-add-start" type="button">Add &amp; Start</button>
+        </div>
+      </div>
+      <div id="sj-note" style="display:none; margin-top:8px; font-size:12px; color:var(--teal); font-weight:600;">
+        升级规则说明：2 副牌 = 8 张底牌 / 80 分上庄；1 副牌 = 6 张底牌 / 40 分上庄；亮主限时 15 秒。
+      </div>
+    </section>
+
+    <!-- Server Instances Table -->
+    <section class="card">
+      <div class="card-title">
+        <span>服务器实例列表 (Server Instances)</span>
+        <small id="lan-ip-note"></small>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Game</th>
+              <th>Port</th>
+              <th>Turn(s)</th>
+              <th>PID</th>
+              <th>Status</th>
+              <th>Phase</th>
+              <th>Players</th>
+              <th>Frame</th>
+              <th>LAN URL</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="inst-tbody"></tbody>
+        </table>
+        <div id="empty-inst" class="empty-hint">暂无服务器实例。请在上方新增（不会自动启动游戏服务器）。</div>
+      </div>
+    </section>
+
+    <!-- Selected Instance Details -->
+    <section class="card">
+      <div class="card-title">
+        <span id="det-title">选中实例详情 (Select an instance above)</span>
+        <small id="det-extra" style="color:var(--teal); font-weight:700;"></small>
+      </div>
+      <div class="details-grid">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Seat</th>
+                <th>Player</th>
+                <th>Status</th>
+                <th>Score / Team</th>
+                <th>Total / Level</th>
+              </tr>
+            </thead>
+            <tbody id="seat-tbody"></tbody>
+          </table>
+        </div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="font-size:12px; font-weight:700; color:var(--muted);">Process Log</span>
+            <button class="btn btn-light btn-sm" id="btn-clear-log" type="button">Clear View</button>
+          </div>
+          <pre id="log-box" class="log-box"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Configure Instance Modal -->
+  <div id="cfg-modal" class="modal-backdrop">
+    <div class="modal">
+      <h2 id="cfg-title">Configure Instance</h2>
+      <div id="cfg-note" style="font-size:12px; color:var(--teal); font-weight:600; margin:-8px 0 12px;">
+        运行中修改配置不会重启服务器，将在下一局（当前未开局则立即）生效。仅更改端口或游戏规则时需要重启。
+      </div>
+      <div class="modal-grid">
+        <label class="field full">Game
+          <select id="m-game">
+            <option value="double_hearts">DoubleHearts (拱猪牵羊)</option>
+            <option value="shengji">Shengji (升级)</option>
+          </select>
+        </label>
+        <label class="field">Name
+          <input id="m-name" type="text" />
+        </label>
+        <label class="field">Port
+          <input id="m-port" type="number" min="1" max="65535" />
+        </label>
+        <label class="field">Decks
+          <select id="m-decks">
+            <option value="2">2</option>
+            <option value="1">1</option>
+          </select>
+        </label>
+        <label class="field">Grace (s)
+          <input id="m-grace" type="number" min="0" step="1" />
+        </label>
+        <label class="field full">Turn Timeout (s, &gt;120 = ∞)
+          <input id="m-turn" type="number" min="0" step="1" />
+        </label>
+        <label class="field m-dh-only">Base Score
+          <input id="m-base" type="number" min="1" step="1" />
+        </label>
+        <label class="field m-dh-only">Exp Mult
+          <input id="m-exp" type="number" min="0.1" step="0.1" />
+        </label>
+        <label class="field m-dh-only">Get Mult
+          <input id="m-get" type="number" min="0.1" step="0.1" />
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-light" id="m-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="m-save" type="button">Save &amp; Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    const SEAT_LABELS = ["South (0)", "East (1)", "North (2)", "West (3)"];
+    const GAME_SHORT = { double_hearts: "DoubleHearts", shengji: "Shengji / 升级" };
+    let state = { lanIp: "127.0.0.1", instances: [] };
+    let selectedId = null;
+    let editingId = null;
+    let defaultsLoaded = false;
+    let toastTimer = null;
+    let botSeq = 1;
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg, isErr = false) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = isErr ? "show err" : "show";
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = ""; }, 2600);
+    }
+
+    function syncCreateGameFields() {
+      const isSj = $("c-game").value === "shengji";
+      document.querySelectorAll(".dh-only").forEach((el) => { el.style.display = isSj ? "none" : "flex"; });
+      $("sj-note").style.display = isSj ? "block" : "none";
+    }
+    function syncModalGameFields() {
+      const isSj = $("m-game").value === "shengji";
+      document.querySelectorAll(".m-dh-only").forEach((el) => { el.style.display = isSj ? "none" : "flex"; });
+    }
+    $("c-game").addEventListener("change", syncCreateGameFields);
+    $("m-game").addEventListener("change", syncModalGameFields);
+
+    function applyDefaults(d, bumpPort = false) {
+      $("c-game").value = d.game_type || "double_hearts";
+      $("c-decks").value = String(d.num_decks ?? 2);
+      $("c-grace").value = String(d.grace_seconds ?? 15);
+      $("c-turn").value = String(d.turn_timeout ?? 121);
+      $("c-base").value = String(d.base_score ?? 10);
+      $("c-exp").value = String(d.exp_mult ?? 0.4);
+      $("c-get").value = String(d.get_mult ?? 0.4);
+      if (!bumpPort) $("c-port").value = String(d.port ?? 23366);
+      syncCreateGameFields();
+    }
+
+    async function api(method, url, body = null) {
+      const opts = { method, headers: {} };
+      if (body !== null) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      })[ch]);
+    }
+
+    async function createInstance(startNow) {
+      try {
+        const payload = {
+          game_type: $("c-game").value,
+          name: $("c-name").value.trim(),
+          port: Number($("c-port").value),
+          num_decks: Number($("c-decks").value),
+          grace_seconds: Number($("c-grace").value),
+          turn_timeout: Number($("c-turn").value),
+          base_score: Number($("c-base").value),
+          exp_mult: Number($("c-exp").value),
+          get_mult: Number($("c-get").value),
+          start_now: startNow,
+        };
+        const res = await api("POST", "/api/instances", payload);
+        $("c-name").value = "";
+        if (res.nextPort) $("c-port").value = String(res.nextPort);
+        selectedId = res.instance.id;
+        showToast(startNow ? `已创建并启动 ${res.instance.name}` : `已创建 ${res.instance.name}`);
+        await refreshState();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    $("btn-add").addEventListener("click", () => createInstance(false));
+    $("btn-add-start").addEventListener("click", () => createInstance(true));
+
+    function openConfigModal(inst) {
+      editingId = inst.id;
+      $("cfg-title").textContent = `Configure: ${inst.name}`;
+      $("m-game").value = inst.gameType;
+      $("m-name").value = inst.name;
+      $("m-port").value = String(inst.port);
+      $("m-decks").value = String(inst.numDecks);
+      $("m-grace").value = String(inst.graceSeconds);
+      $("m-turn").value = String(inst.turnTimeout);
+      $("m-base").value = String(inst.baseScore);
+      $("m-exp").value = String(inst.expMult);
+      $("m-get").value = String(inst.getMult);
+      syncModalGameFields();
+      $("cfg-modal").classList.add("open");
+    }
+
+    $("m-cancel").addEventListener("click", () => $("cfg-modal").classList.remove("open"));
+    $("m-save").addEventListener("click", async () => {
+      const inst = state.instances.find((x) => x.id === editingId);
+      if (!inst) return;
+      const newGame = $("m-game").value;
+      const newPort = Number($("m-port").value);
+      if (inst.alive && (newGame !== inst.gameType || newPort !== inst.port)) {
+        if (!confirm(`更改端口或游戏规则需要重启 "${inst.name}"，确认继续？`)) return;
+      }
+      try {
+        const res = await api("PUT", `/api/instances/${editingId}`, {
+          game_type: newGame,
+          name: $("m-name").value.trim() || inst.name,
+          port: newPort,
+          num_decks: Number($("m-decks").value),
+          grace_seconds: Number($("m-grace").value),
+          turn_timeout: Number($("m-turn").value),
+          base_score: Number($("m-base").value),
+          exp_mult: Number($("m-exp").value),
+          get_mult: Number($("m-get").value),
+        });
+        $("cfg-modal").classList.remove("open");
+        applyDefaults(res.defaults, true);
+        const modeMsg = {
+          applied_now: "配置已立即生效（未重启）",
+          queued_next_frame: "配置已保存，将在下一局生效（未重启）",
+          restarted: "端口/规则已变更，正在重启实例",
+          saved_stopped: "配置已保存并记住为默认值",
+          push_failed: "配置已保存（未能热更新，下次启动生效）",
+        }[res.mode] || "配置已保存";
+        showToast(modeMsg);
+        await refreshState();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("btn-clear-log").addEventListener("click", async () => {
+      if (!selectedId) return;
+      try {
+        await api("POST", `/api/instances/${selectedId}/clear-log`);
+        await refreshState();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("quit-btn").addEventListener("click", async () => {
+      if (!confirm("停止所有正在运行的游戏服务器并退出管理器？")) return;
+      try {
+        await api("POST", "/api/shutdown");
+        document.body.innerHTML = `<div style="padding:48px;text-align:center;font-family:sans-serif;"><h2>所有服务器已停止，管理器已退出。</h2><p>可以关闭此标签页。</p></div>`;
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    function render() {
+      const insts = state.instances || [];
+      const running = insts.filter((i) => i.alive).length;
+      $("summary-pill").textContent = `${insts.length} instances · ${running} running`;
+      $("lan-ip-note").textContent = `Detected LAN IP: ${state.lanIp}`;
+      $("empty-inst").style.display = insts.length ? "none" : "block";
+
+      const tbody = $("inst-tbody");
+      tbody.innerHTML = insts.map((inst) => {
+        const tt = inst.turnTimeout >= 1 && inst.turnTimeout <= 120 ? inst.turnTimeout : "∞";
+        const selCls = inst.id === selectedId ? "selected" : "";
+        const extTag = inst.external ? `<span class="ext-badge">外部/旧版</span>` : "";
+        const pendingTag = (inst.health && inst.health.pendingConfig) ? `<span class="ext-badge" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd;">待下局生效</span>` : "";
+        return `
+          <tr class="${selCls}" data-id="${inst.id}">
+            <td class="mono">${escapeHtml(inst.id)}</td>
+            <td><strong>${escapeHtml(inst.name)}</strong>${extTag}${pendingTag}</td>
+            <td>${escapeHtml(GAME_SHORT[inst.gameType] || inst.gameType)}</td>
+            <td class="mono">${inst.port}</td>
+            <td class="mono">${tt}</td>
+            <td class="mono">${inst.pid || "-"}</td>
+            <td><span class="status-pill st-${inst.status}">${escapeHtml(inst.status)}</span></td>
+            <td>${escapeHtml(inst.phase || "-")}</td>
+            <td class="mono">${inst.alive ? `${inst.seated}/4` : "-"}</td>
+            <td class="mono">${inst.alive ? inst.frameNum : "-"}</td>
+            <td class="mono"><a href="${escapeHtml(inst.lanUrl)}" target="_blank" onclick="event.stopPropagation()">${escapeHtml(inst.lanUrl)}</a></td>
+            <td>
+              <div class="actions-cell" onclick="event.stopPropagation()">
+                <button class="btn btn-green btn-sm" data-act="start" data-id="${inst.id}" ${inst.alive || inst.external ? "disabled" : ""}>Start</button>
+                <button class="btn btn-amber btn-sm" data-act="stop" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""}>Stop</button>
+                <button class="btn btn-light btn-sm" data-act="restart" data-id="${inst.id}">${inst.external ? "接管重启" : "Restart"}</button>
+                <button class="btn btn-light btn-sm" data-act="config" data-id="${inst.id}" ${inst.external ? "disabled" : ""}>Config</button>
+                <button class="btn btn-teal btn-sm" data-act="open" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""}>Open</button>
+                <button class="btn btn-light btn-sm" data-act="god" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""} title="仅限服务器本机查看全部手牌">上帝模式</button>
+                <button class="btn btn-primary btn-sm" data-act="bot" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""}>添加测试Bot</button>
+                <button class="btn btn-light btn-sm" data-act="copy" data-id="${inst.id}">Copy</button>
+                <button class="btn btn-red btn-sm" data-act="remove" data-id="${inst.id}" ${inst.external ? "disabled" : ""}>Remove</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      tbody.querySelectorAll("tr").forEach((tr) => {
+        tr.onclick = () => {
+          selectedId = tr.dataset.id;
+          render();
+        };
+      });
+
+      tbody.querySelectorAll("button[data-act]").forEach((btn) => {
+        btn.onclick = async () => {
+          const id = btn.dataset.id;
+          const act = btn.dataset.act;
+          const inst = state.instances.find((x) => x.id === id);
+          if (!inst) return;
+          selectedId = id;
+          try {
+            if (act === "start") {
+              await api("POST", `/api/instances/${id}/start`);
+              showToast(`启动中: ${inst.name}`);
+            } else if (act === "stop") {
+              await api("POST", `/api/instances/${id}/stop`);
+              showToast(`已停止: ${inst.name}`);
+            } else if (act === "restart") {
+              await api("POST", `/api/instances/${id}/restart`);
+              showToast(`正在重启: ${inst.name}`);
+            } else if (act === "config") {
+              openConfigModal(inst);
+              return;
+            } else if (act === "open") {
+              window.open(inst.localUrl, "_blank");
+              return;
+            } else if (act === "god") {
+              window.open(`${inst.localUrl}/?god=1`, "_blank");
+              showToast(`已打开上帝模式客户端: ${inst.name}`);
+              return;
+            } else if (act === "bot") {
+              const botName = `Bot${botSeq++}`;
+              const botUrl = `${inst.localUrl}/?test=1&latency=1200&name=${encodeURIComponent(botName)}`;
+              window.open(botUrl, "_blank");
+              showToast(`已打开测试Bot: ${botName} (1200ms)`);
+              return;
+            } else if (act === "copy") {
+              await navigator.clipboard.writeText(inst.lanUrl);
+              showToast(`已复制: ${inst.lanUrl}`);
+              return;
+            } else if (act === "remove") {
+              if (inst.alive && !confirm(`"${inst.name}" 正在运行，确认停止并移除？`)) return;
+              await api("DELETE", `/api/instances/${id}`);
+              if (selectedId === id) selectedId = null;
+              showToast(`已移除: ${inst.name}`);
+            }
+            await refreshState();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        };
+      });
+
+      // Selected instance details
+      const sel = insts.find((x) => x.id === selectedId) || null;
+      const seatTbody = $("seat-tbody");
+      const logBox = $("log-box");
+      if (!sel) {
+        $("det-title").textContent = "选中实例详情 (Select an instance above)";
+        $("det-extra").textContent = "";
+        seatTbody.innerHTML = SEAT_LABELS.map((l) => `<tr><td>${l}</td><td>-</td><td>Empty</td><td>-</td><td>-</td></tr>`).join("");
+        logBox.textContent = "";
+      } else {
+        const tt = sel.turnTimeout >= 1 && sel.turnTimeout <= 120 ? `${sel.turnTimeout}s` : "∞";
+        $("det-title").textContent = `${sel.name} · ${GAME_SHORT[sel.gameType] || sel.gameType} · ${sel.status} · Turn: ${tt}`;
+        const h = sel.health || {};
+        if (sel.gameType === "shengji" && sel.alive && h.teamLevelRanks) {
+          const laps = h.teamLaps || [0, 0];
+          const la = laps[0] > 0 ? ` (+${laps[0]}圈)` : "";
+          const lb = laps[1] > 0 ? ` (+${laps[1]}圈)` : "";
+          $("det-extra").textContent = `Trump: ${h.trumpSuit || "-"} ${h.trumpRank || "-"} | A: ${h.teamLevelRanks[0]}${la} vs B: ${h.teamLevelRanks[1]}${lb} | Score: ${h.defenderScore || 0}/${h.scoreThreshold || 80}`;
+        } else {
+          $("det-extra").textContent = `Local: ${sel.localUrl} | LAN: ${sel.lanUrl}`;
+        }
+        const seats = h.seats || [];
+        seatTbody.innerHTML = SEAT_LABELS.map((l, i) => {
+          const s = seats[i];
+          if (!s) return `<tr><td>${l}</td><td>-</td><td>Empty</td><td>-</td><td>-</td></tr>`;
+          return `<tr><td>${l}</td><td><strong>${escapeHtml(s.name)}</strong></td><td>${escapeHtml(s.status)}</td><td>${escapeHtml(s.score)}</td><td>${escapeHtml(s.total)}</td></tr>`;
+        }).join("");
+
+        const wasBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 28;
+        if (logBox.textContent !== (sel.logs || "")) {
+          logBox.textContent = sel.logs || "";
+          if (wasBottom) logBox.scrollTop = logBox.scrollHeight;
+        }
+      }
+    }
+
+    async function refreshState() {
+      try {
+        state = await api("GET", "/api/state");
+        if (!defaultsLoaded && state.defaults) {
+          defaultsLoaded = true;
+          applyDefaults(state.defaults, false);
+        }
+        render();
+      } catch (_) {}
+    }
+
+    refreshState();
+    setInterval(refreshState, 900);
+  </script>
+</body>
+</html>

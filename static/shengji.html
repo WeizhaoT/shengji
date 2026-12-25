@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>升级 Shengji</title>
+  <link rel="stylesheet" href="/static/css/shengji.css" />
+</head>
+<body class="mode-welcome">
+  <div id="test-badge" class="hidden"></div>
+  <button type="button" id="god-badge" class="hidden" title="点击展开/收起上帝视角手牌">👁 上帝模式</button>
+  <div id="god-panel" class="hidden">
+    <div id="god-panel-header">
+      <span id="god-panel-title">👁 上帝模式 · 其他玩家手牌</span>
+      <button type="button" id="god-panel-close" title="收起">×</button>
+    </div>
+    <div id="god-panel-body"></div>
+  </div>
+
+  <div id="top-controls">
+    <button id="mute-btn" class="pill-btn" title="Sound">🔊</button>
+    <div id="lang-switch">
+      <button class="lang-btn" data-lang="zh">中文</button>
+      <button class="lang-btn" data-lang="en">EN</button>
+    </div>
+  </div>
+
+  <div id="conn-banner" class="hidden"></div>
+  <div id="toast-banner" class="hidden"></div>
+
+  <!-- Welcome / Seating Screen -->
+  <section id="welcome-screen">
+    <div class="welcome-card">
+      <h1 id="welcome-title">升级 · 拖拉机 · 80分</h1>
+      <p id="welcome-subtitle" class="subtitle"></p>
+
+      <div class="team-legend">
+        <span class="team-pill team-a" id="legend-team-a">队 A：座位 0（南）&amp; 2（北）</span>
+        <span class="team-pill team-b" id="legend-team-b">队 B：座位 1（东）&amp; 3（西）</span>
+      </div>
+
+      <div class="seat-cross">
+        <div class="seat-slot seat-north" data-seat="2"></div>
+        <div class="seat-slot seat-west" data-seat="3"></div>
+        <div class="seat-center-badge">
+          <div class="badge-suits">♠ ♥ ♣ ♦</div>
+          <div id="welcome-decks-info"></div>
+        </div>
+        <div class="seat-slot seat-east" data-seat="1"></div>
+        <div class="seat-slot seat-south" data-seat="0"></div>
+      </div>
+
+      <div class="profile-row">
+        <div class="avatar-picker">
+          <button id="avt-prev" class="icon-btn" type="button">◀</button>
+          <img id="avt-preview" src="/static/assets/Avatars/avatar00.png" alt="avatar" />
+          <button id="avt-next" class="icon-btn" type="button">▶</button>
+        </div>
+        <div class="name-box">
+          <label for="player-name" id="name-label">昵称</label>
+          <input id="player-name" type="text" maxlength="16" placeholder="请输入昵称" />
+        </div>
+        <button id="sit-btn" class="primary-btn" type="button">入座</button>
+      </div>
+      <div id="welcome-error" class="err-text"></div>
+    </div>
+  </section>
+
+  <!-- Game Screen -->
+  <section id="game-screen" class="hidden">
+    <!-- Top HUD -->
+    <header id="hud-bar">
+      <div class="hud-card trump-hud">
+        <div class="hud-label" id="hud-trump-label">当前主牌</div>
+        <div class="trump-display">
+          <span id="trump-symbol" class="trump-sym">—</span>
+          <span id="trump-rank" class="trump-rank">2</span>
+          <span id="trump-caller" class="trump-caller"></span>
+        </div>
+      </div>
+
+      <div class="hud-card levels-hud">
+        <div class="team-score-box team-a" id="hud-team-0">
+          <div class="team-box-top">
+            <span class="team-tag" id="lbl-team-0">队 A</span>
+            <span class="dealer-pip hidden" id="dpip-0">庄</span>
+          </div>
+          <span class="team-lv-wrap">
+            <span class="team-lv" id="lv-team-0">2</span>
+            <span class="team-lap hidden" id="lap-team-0"></span>
+          </span>
+          <div class="team-members">
+            <div class="team-member" id="tmem-0-0">—</div>
+            <div class="team-member" id="tmem-0-1">—</div>
+          </div>
+        </div>
+        <div class="vs-sep">VS</div>
+        <div class="team-score-box team-b" id="hud-team-1">
+          <div class="team-box-top">
+            <span class="team-tag" id="lbl-team-1">队 B</span>
+            <span class="dealer-pip hidden" id="dpip-1">庄</span>
+          </div>
+          <span class="team-lv-wrap">
+            <span class="team-lv" id="lv-team-1">2</span>
+            <span class="team-lap hidden" id="lap-team-1"></span>
+          </span>
+          <div class="team-members">
+            <div class="team-member" id="tmem-1-0">—</div>
+            <div class="team-member" id="tmem-1-1">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-card score-hud">
+        <div class="score-hud-left">
+          <div class="hud-label">
+            <span id="hud-score-label">闲家抓分</span>
+            <strong id="hud-score-val">0 / 80</strong>
+          </div>
+          <div class="score-bar-track">
+            <div id="score-bar-fill" class="score-bar-fill" style="width: 0%"></div>
+            <div id="score-mark-step" class="score-mark" style="left: 25%"></div>
+            <div id="score-mark-thresh" class="score-mark thresh" style="left: 50%"></div>
+          </div>
+        </div>
+        <div id="defender-pt-cards" class="defender-pt-cards"></div>
+      </div>
+    </header>
+
+    <!-- Main Poker Table -->
+    <main id="table-area">
+      <!-- Kitty Tray (top-left of table) -->
+      <div id="kitty-tray">
+        <div class="kitty-label" id="kitty-label">底牌</div>
+        <div id="kitty-stack" class="kitty-stack">
+          <img src="/static/assets/CardImages/BACK.png" alt="back" class="kitty-card-back" />
+          <span id="kitty-count" class="kitty-count">8</span>
+        </div>
+        <div id="kitty-view-hint" class="kitty-view-hint hidden">点击查看</div>
+      </div>
+
+      <!-- Dealer Buried Kitty Popover -->
+      <div id="dealer-kitty-popover" class="hidden" role="dialog" aria-label="Buried Kitty">
+        <div class="dk-header">
+          <span id="dealer-kitty-title">我的底牌</span>
+          <button type="button" id="dealer-kitty-close" title="关闭">×</button>
+        </div>
+        <div id="dealer-kitty-cards" class="dk-cards"></div>
+      </div>
+
+      <!-- Current Call Banner (during CALLING) -->
+      <div id="call-banner" class="hidden">
+        <div id="call-banner-text"></div>
+        <div id="call-banner-cards"></div>
+      </div>
+
+      <!-- Relative Player Panels -->
+      <div class="player-zone zone-north" id="pzone-north"></div>
+      <div class="player-zone zone-west" id="pzone-west"></div>
+      <div class="player-zone zone-east" id="pzone-east"></div>
+
+      <!-- Center Trick Area -->
+      <div id="trick-area">
+        <div class="trick-slot tslot-north" id="tslot-north"></div>
+        <div class="trick-slot tslot-west" id="tslot-west"></div>
+        <div class="trick-slot tslot-east" id="tslot-east"></div>
+        <div class="trick-slot tslot-south" id="tslot-south"></div>
+        <div class="turn-timer-spot ttimer-north hidden" id="ttimer-north">⏱ 0s</div>
+        <div class="turn-timer-spot ttimer-west hidden" id="ttimer-west">⏱ 0s</div>
+        <div class="turn-timer-spot ttimer-east hidden" id="ttimer-east">⏱ 0s</div>
+        <div id="center-status"></div>
+      </div>
+
+      <!-- Throw Failed Announcement Banner -->
+      <div id="throw-fail-banner" class="hidden">
+        <div class="tf-title" id="tf-title">甩牌失败！</div>
+        <div class="tf-sub" id="tf-sub"></div>
+      </div>
+
+      <!-- Last Round Indicator -->
+      <div id="last-round-tag" class="hidden">上一轮 / Last Round</div>
+    </main>
+
+    <!-- Bottom Self Area -->
+    <footer id="bottom-area">
+      <div id="self-bar">
+        <div id="self-profile"></div>
+        <div id="action-bar">
+          <div id="action-hint"></div>
+          <div id="call-btn-group" class="hidden"></div>
+          <div id="action-buttons">
+            <button id="btn-ready" class="act-btn primary hidden" type="button">准备</button>
+            <button id="btn-pass" class="act-btn secondary hidden" type="button">过</button>
+            <button id="btn-bury" class="act-btn accent hidden" type="button">埋底</button>
+            <button id="btn-play" class="act-btn primary hidden" type="button">出牌</button>
+            <button id="btn-clear" class="act-btn secondary hidden" type="button">重选</button>
+            <button id="btn-auto" class="act-btn secondary" type="button">托管</button>
+            <button id="btn-last" class="act-btn secondary" type="button">上一轮</button>
+            <button id="btn-leave" class="act-btn danger" type="button">离开</button>
+          </div>
+        </div>
+      </div>
+      <div id="self-timer-row" class="self-timer-row hidden">
+        <div id="self-timer-pill" class="timer-pill">⏱ 0s</div>
+      </div>
+      <div id="hand-container"></div>
+    </footer>
+  </section>
+
+  <!-- Frame End / Match Over Modal -->
+  <div id="result-modal" class="hidden">
+    <div id="res-hand-north" class="res-edge-hand res-edge-top"></div>
+    <div id="res-hand-west" class="res-edge-hand res-edge-side left"></div>
+    <div class="result-card">
+      <h2 id="res-title">本局结束</h2>
+      <div id="res-winner-banner" class="winner-banner hidden"></div>
+
+      <!-- Row 1: Symmetrical Team A / Levels / Team B -->
+      <div class="res-teams-row">
+        <div class="res-team-side left">
+          <div id="res-team-a-box" class="res-team-box team-a">
+            <div class="res-team-top left">
+              <span id="res-team-a-name" class="res-team-name">队 A</span>
+              <span id="res-team-a-badge" class="res-bank-badge hidden"></span>
+            </div>
+            <div class="res-team-members left">
+              <div id="res-tmem-0-0">—</div>
+              <div id="res-tmem-0-1">—</div>
+            </div>
+          </div>
+          <div id="res-level-a" class="res-level-slot"></div>
+        </div>
+
+        <div class="res-center-axis"></div>
+
+        <div class="res-team-side right">
+          <div id="res-level-b" class="res-level-slot"></div>
+          <div id="res-team-b-box" class="res-team-box team-b">
+            <div class="res-team-top right">
+              <span id="res-team-b-badge" class="res-bank-badge hidden"></span>
+              <span id="res-team-b-name" class="res-team-name">队 B</span>
+            </div>
+            <div class="res-team-members right">
+              <div id="res-tmem-1-0">—</div>
+              <div id="res-tmem-1-1">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: Point Cards Equation Box -->
+      <div class="res-pts-row" id="res-pts-row">
+        <div class="res-pts-group">
+          <div id="res-def-cards-title" class="res-eq-label">局中分牌</div>
+          <div id="res-def-cards" class="res-folded-cards"></div>
+          <div id="res-play-score" class="res-eq-subscore">0</div>
+        </div>
+
+        <div class="res-eq-op">+</div>
+
+        <div class="res-pts-group" id="res-koudi-group">
+          <div class="res-eq-label">
+            <span id="res-koudi-title">抠底分牌</span>
+            <span id="res-koudi-mult-badge" class="koudi-mult-badge hidden"></span>
+          </div>
+          <div id="res-koudi-cards" class="res-folded-cards"></div>
+          <div id="res-koudi-score" class="res-eq-subscore koudi">0</div>
+        </div>
+
+        <div class="res-eq-op">=</div>
+
+        <div class="res-total-group">
+          <div id="res-total-label" class="res-eq-label">总分</div>
+          <div id="res-total-score" class="res-eq-total">0</div>
+        </div>
+      </div>
+
+      <!-- Row 3: Kitty Cards -->
+      <div class="res-kitty-section">
+        <div id="res-kitty-title" class="res-kitty-title">底牌</div>
+        <div id="res-kitty-cards" class="res-kitty-cards"></div>
+      </div>
+      <div class="res-actions">
+        <button id="res-ready-btn" class="primary-btn" type="button">准备下一局</button>
+      </div>
+    </div>
+    <div id="res-hand-east" class="res-edge-hand res-edge-side right"></div>
+    <div id="res-hand-south" class="res-edge-hand res-edge-bottom"></div>
+  </div>
+
+  <script src="/static/js/audio.js"></script>
+  <script src="/static/js/shengji.js"></script>
+</body>
+</html>
