@@ -39,7 +39,7 @@ html, body {
   padding: 0;
   width: 100%;
   height: 100%;
-  overflow: auto;
+  overflow: hidden;
   font-family: var(--ui-font);
 }
 
@@ -95,9 +95,9 @@ body.mode-game {
 }
 
 .dh-hud-btn {
-  position: fixed;
-  top: 42px;
-  right: 96px;
+  position: absolute;
+  top: 12px;
+  right: 74px;
   z-index: 1500;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(15, 23, 42, 0.72);
@@ -114,9 +114,9 @@ body.mode-game {
   border-color: #fde047;
 }
 .dh-timer-pill {
-  position: fixed;
-  top: 82px;
-  right: 96px;
+  position: absolute;
+  top: 50px;
+  right: 74px;
   z-index: 1500;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(250, 204, 21, 0.65);
@@ -154,13 +154,12 @@ body.mode-game {
   font-weight: 600;
 }
 
-/* FullWindowLayout */
+/* FullWindowLayout (scaled proportionally via JS transform on small viewports) */
 #full-window {
   position: relative;
-  min-width: 1140px;
-  min-height: 800px;
   width: 100%;
   height: 100%;
+  transform-origin: top left;
 }
 
 /* ==================== WELCOME SCREEN ==================== */
@@ -739,12 +738,13 @@ body.lang-en .legend-lbl {
 
 .sb-name {
   position: absolute;
-  left: 10px;
+  left: 16px;
   top: 0;
-  width: 280px;
+  width: 266px;
   height: 50px;
   line-height: 50px;
-  text-align: center;
+  text-align: left;
+  padding-left: 4px;
   color: var(--table-green);
   font-size: 18px;
   overflow: hidden;
@@ -754,14 +754,15 @@ body.lang-en .legend-lbl {
 
 .sb-total {
   position: absolute;
-  left: 270px;
+  left: 298px;
   top: 0;
-  width: 120px;
+  width: 92px;
   height: 50px;
   line-height: 50px;
   text-align: right;
-  padding-right: 8px;
+  padding-right: 6px;
   font-family: var(--score-font);
+  font-variant-numeric: tabular-nums;
   font-size: 18px;
   font-weight: 700;
   color: var(--table-green);
@@ -769,14 +770,15 @@ body.lang-en .legend-lbl {
 
 .sb-frame {
   position: absolute;
-  left: 370px;
+  left: 394px;
   top: 0;
-  width: 120px;
+  width: 96px;
   height: 50px;
   line-height: 50px;
   text-align: right;
   padding-right: 8px;
   font-family: var(--score-font);
+  font-variant-numeric: tabular-nums;
   font-size: 18px;
   font-weight: 700;
   color: var(--table-green);
@@ -1085,7 +1087,27 @@ body.lang-en .legend-lbl {
 }
 .dh-end-sb-title { font-size: 20px; font-weight: 800; margin-bottom: 8px; }
 .dh-end-sb-table { display: flex; flex-direction: column; gap: 5px; font-size: 14px; font-weight: 700; }
-.dh-end-sb-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,0.45); }
+.dh-end-sb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 78px 88px;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.45);
+}
+.dh-end-sb-name {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dh-end-sb-num {
+  text-align: right;
+  font-family: var(--score-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .dh-end-sb-row .win { color: #b91c1c; font-weight: 900; }
 .dh-end-ready-btn {
   grid-column: 2;

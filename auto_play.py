@@ -23,6 +23,8 @@ def _dh_val(c: Card, base: int = 10) -> int:
 def _dh_legal(room: DoubleHeartsRoom, seat: int) -> List[List[Card]]:
     hand = room.seats[seat].hand
     lead = room.lead_cards
+    if lead and len(lead) > 2:
+        return [list(hand)]
     plays: List[List[Card]] = []
     if not lead or len(lead) == 1:
         plays += [[c] for c in hand if validate_play(hand, [c], lead, room.first_round) == ERR_NORMAL]

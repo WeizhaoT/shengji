@@ -2003,14 +2003,19 @@
     [tNorth, tWest, tEast].forEach((el) => el && el.classList.add("hidden"));
     if (!state || state.yourSeat === null || state.yourSeat === undefined) return;
 
-    // 15s calling countdown: horizontally centered above self hand (auto-pass at 0s)
+    // 15s calling countdown: horizontally centered above self hand (auto-pass at 0s).
+    // Hide the countdown for the player who currently holds the call (cannot overturn own call).
     if (state.phase === "CALLING" && state.callDeadlineTs && state.callDeadlineTs > 0) {
+      const me = state.yourSeat;
+      const isCurrentCaller = state.callSeat !== null && state.callSeat !== undefined && state.callSeat === me;
       const remMs = state.callDeadlineTs - Date.now();
       const rem = Math.max(0, Math.ceil(remMs / 1000));
-      selfPill.textContent = `⏱ ${rem}s`;
-      selfPill.classList.toggle("urgent", rem <= 5);
-      selfRow.classList.remove("hidden");
-      const meInfo = state.seats[state.yourSeat];
+      if (!isCurrentCaller) {
+        selfPill.textContent = `⏱ ${rem}s`;
+        selfPill.classList.toggle("urgent", rem <= 5);
+        selfRow.classList.remove("hidden");
+      }
+      const meInfo = state.seats[me];
       if (remMs <= 0 && meInfo && !meInfo.passedCall) {
         const passKey = `${state.frameId}:${Math.round(state.callDeadlineTs)}`;
         if (passKey !== lastAutoCallPassKey) {

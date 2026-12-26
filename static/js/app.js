@@ -589,21 +589,42 @@
     const sideAssetTop = cy0 + Math.floor((ch - avtH) / 2) - 200;
     const northX = Math.floor((w - 200) / 2);
 
+    const legendTop = Math.floor((topH - 160) / 2);
+    const legendBottom = legendTop + 160;
+    const player0Top = h - Math.floor((botH + avtH) / 2);
+    const vSlack = player0Top - legendBottom - 200 - avtH;
+    const vGap = vSlack >= 0 ? Math.min(8, Math.floor(vSlack / 3)) : 0;
+
+    let effSideAvtTop = sideAvtTop;
+    let effSideAssetTop = sideAssetTop;
+    if (effSideAvtTop + avtH > player0Top - vGap) {
+      effSideAvtTop = player0Top - vGap - avtH;
+    }
+    if (effSideAssetTop + 200 > effSideAvtTop - vGap) {
+      effSideAssetTop = effSideAvtTop - vGap - 200;
+    }
+    if (effSideAssetTop < legendBottom + vGap) {
+      effSideAssetTop = legendBottom + vGap;
+      if (effSideAvtTop < effSideAssetTop + 200 + vGap) {
+        effSideAvtTop = effSideAssetTop + 200 + vGap;
+      }
+    }
+
     // West (rel 3)
-    Object.assign(playerEls[3].style, { left: "0px", top: `${sideAvtTop}px`, height: `${avtH}px` });
-    Object.assign(assetEls[3].style, { left: "0px", top: `${sideAssetTop}px` });
+    Object.assign(playerEls[3].style, { left: "0px", top: `${effSideAvtTop}px`, height: `${avtH}px` });
+    Object.assign(assetEls[3].style, { left: "0px", top: `${effSideAssetTop}px` });
     // East (rel 1)
-    Object.assign(playerEls[1].style, { left: `${w - 200}px`, top: `${sideAvtTop}px`, height: `${avtH}px` });
-    Object.assign(assetEls[1].style, { left: `${w - 200}px`, top: `${sideAssetTop}px` });
+    Object.assign(playerEls[1].style, { left: `${w - 200}px`, top: `${effSideAvtTop}px`, height: `${avtH}px` });
+    Object.assign(assetEls[1].style, { left: `${w - 200}px`, top: `${effSideAssetTop}px` });
     // South (rel 0)
-    Object.assign(playerEls[0].style, { left: "0px", top: `${h - Math.floor((botH + avtH) / 2)}px`, height: `${avtH}px` });
+    Object.assign(playerEls[0].style, { left: "0px", top: `${player0Top}px`, height: `${avtH}px` });
     Object.assign(assetEls[0].style, { left: `${w - 200}px`, top: `${h - Math.floor((botH + 200) / 2)}px` });
     // North (rel 2)
     Object.assign(playerEls[2].style, { left: `${northX}px`, top: `${Math.floor((topH - avtH) / 2)}px`, height: `${avtH}px` });
     Object.assign(assetEls[2].style, { left: `${northX + 200}px`, top: `${Math.floor((topH - 200) / 2)}px` });
 
     // LegendPanel (top-left), RulePanel (next to left column top), Speaker (top-right)
-    Object.assign(legendPanel.style, { left: "0px", top: `${Math.floor((topH - 160) / 2)}px` });
+    Object.assign(legendPanel.style, { left: "0px", top: `${legendTop}px` });
     Object.assign(rulePanel.style, { left: `${cx0}px`, top: `${Math.floor((topH - 160) / 2)}px` });
     Object.assign(speakerBtn.style, { left: `${w - 60}px`, top: "0px" });
 
@@ -664,6 +685,20 @@
   }
 
   function applyLayout() {
+    const DESIGN_W = 1180;
+    const DESIGN_H = 860;
+    const vw = window.innerWidth || document.documentElement.clientWidth || DESIGN_W;
+    const vh = window.innerHeight || document.documentElement.clientHeight || DESIGN_H;
+    const scale = Math.min(1, vw / DESIGN_W, vh / DESIGN_H);
+    if (scale < 0.999) {
+      fullWindow.style.width = `${Math.ceil(vw / scale)}px`;
+      fullWindow.style.height = `${Math.ceil(vh / scale)}px`;
+      fullWindow.style.transform = `scale(${scale})`;
+    } else {
+      fullWindow.style.width = "100%";
+      fullWindow.style.height = "100%";
+      fullWindow.style.transform = "none";
+    }
     if (state.yourSeat === null || state.yourSeat === undefined) {
       layoutWelcome();
     } else {
@@ -976,7 +1011,7 @@
         const s = state.seats[idx];
         const f = frameScores[idx];
         const fStr = f >= 0 ? `(+${f})` : `(${f})`;
-        return `<div class="dh-end-sb-row"><span>${s ? escapeHtml(s.name) : idx}</span><span class="${totalScores[idx] === bestTotal ? "win" : ""}">${totalScores[idx]}</span><span class="${f === bestFrame ? "win" : ""}">${fStr}</span></div>`;
+        return `<div class="dh-end-sb-row"><span class="dh-end-sb-name">${s ? escapeHtml(s.name) : idx}</span><span class="dh-end-sb-num${totalScores[idx] === bestTotal ? " win" : ""}">${totalScores[idx]}</span><span class="dh-end-sb-num${f === bestFrame ? " win" : ""}">${fStr}</span></div>`;
       }).join("");
       const meReady = state.yourSeat !== null && state.seats[state.yourSeat] && state.seats[state.yourSeat].ready;
       const readyLabel = meReady ? (lang === "zh" ? "已准备" : "Ready!") : (lang === "zh" ? "准备下一局" : "Ready");
@@ -1057,11 +1092,12 @@
       const tot = state.dealTotal || 0;
       const startSeat = state.dealStartSeat || 0;
       const startName = state.seats[startSeat] ? state.seats[startSeat].name : "";
-      const txt = lang === "zh"
-        ? `发牌中 ${prog}/${tot}${startName ? ` · 先发: ${startName}` : ""}`
-        : `Dealing ${prog}/${tot}${startName ? ` · First: ${startName}` : ""}`;
-      passLabel.querySelector(".lwbg-text").textContent = txt;
-      passLabel.classList.remove("hidden");
+      const line1 = lang === "zh" ? `发牌中 ${prog}/${tot}` : `Dealing ${prog}/${tot}`;
+      const line2 = startName
+        ? (lang === "zh" ? `先发：${escapeHtml(startName)}` : `First: ${escapeHtml(startName)}`)
+        : "";
+      helperLabel.querySelector(".lwbg-text").innerHTML = line2 ? `${line1}<br/>${line2}` : line1;
+      helperLabel.classList.remove("hidden");
     } else if (phase === "TRADING") {
       const gap = state.tradeGap;
       if (gap >= 1 && gap <= 3) {
@@ -1372,6 +1408,31 @@
     return lead.length >= 2 && hand.length === lead.length;
   }
 
+  function shouldAutoMonoSweep(st) {
+    if (!st || st.phase !== "PLAYING" || st.firstRound) return false;
+    const me = st.yourSeat;
+    if (me === null || me === undefined) return false;
+    if (st.currentTurn !== me) return false;
+    if (st.leadCards && st.leadCards.length > 0) return false;
+    const meInfo = st.seats && st.seats[me];
+    if (!meInfo || meInfo.autoPlay) return false;
+    const hand = st.myHand || [];
+    if (hand.length < 2) return false;
+    const suit = C.suitOf(hand[0]);
+    if (hand.some((c) => C.suitOf(c) !== suit)) return false;
+    const voids = st.seatVoids;
+    if (!Array.isArray(voids) || voids.length !== 4) return false;
+    for (let opp = 0; opp < 4; opp++) {
+      if (opp === me) continue;
+      if (!Array.isArray(voids[opp]) || !voids[opp].includes(suit)) return false;
+    }
+    return true;
+  }
+
+  function shouldAutoPlayAll(st) {
+    return shouldAutoFollowAll(st) || shouldAutoMonoSweep(st);
+  }
+
   function cancelAutoFollowAll() {
     if (autoFollowAllTimer) {
       clearTimeout(autoFollowAllTimer);
@@ -1381,7 +1442,7 @@
   }
 
   function maybeAutoFollowAll() {
-    if (!shouldAutoFollowAll(state)) {
+    if (!shouldAutoPlayAll(state)) {
       cancelAutoFollowAll();
       return false;
     }
@@ -1400,7 +1461,7 @@
       if (autoFollowAllKey !== key) return;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       if (state.frameId !== capturedFid || state.turnSeq !== capturedTseq) return;
-      if (!shouldAutoFollowAll(state)) return;
+      if (!shouldAutoPlayAll(state)) return;
       const playIds = (state.myHand || []).map((c) => c.id);
       if (playIds.length === 0) return;
       selectedCardIds.clear();
@@ -1817,7 +1878,7 @@
         }
         render();
         maybeAutoSelectAndPlay();
-        if (!shouldAutoFollowAll(state)) {
+        if (!shouldAutoPlayAll(state)) {
           maybeScheduleTestAction();
         }
         break;

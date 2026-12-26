@@ -303,6 +303,11 @@ def round_result(trick_plays: Sequence[Sequence[Card]], leader_seat: int) -> int
                 best_rank = c.rank_value
     elif lead_len == 2:
         if not is_pair(lead_play):
+            # Non-pair 2-card lead is only legal as a mono-suit sweep where all followers are void.
+            if lead_play[0].suit == lead_play[1].suit and all(
+                all(c.suit != lead_play[0].suit for c in play) for play in trick_plays[1:]
+            ):
+                return leader_seat % num_players
             raise ValueError("Leading 2 cards must be a pair")
         best_is_pair = True
         non_diamond = lead_suit != "D"
@@ -318,8 +323,26 @@ def round_result(trick_plays: Sequence[Sequence[Card]], leader_seat: int) -> int
                 best_rank = cur_max
                 winner_offset = i
                 best_is_pair = cur_is_pair
+    elif lead_len > 2:
+        # Mono-suit sweep lead: all followers are provably void in lead_suit, so leader always wins.
+        return leader_seat % num_players
 
-    return (leader_seat + winner_offset) % num_players
+    return (leader_seat + winner_offset) % 4
+
+
+def can_mono_suit_sweep(
+    hand: Sequence[Card],
+    seat_voids: Sequence[set],
+    seat: int,
+    first_round: bool,
+) -> bool:
+    """Return True iff `seat` holds >=2 cards all of one suit and all 3 others are publicly void in it."""
+    if first_round or len(hand) < 2:
+        return False
+    suit = hand[0].suit
+    if any(c.suit != suit for c in hand[1:]):
+        return False
+    return all(suit in seat_voids[opp] for opp in range(4) if opp != seat)
 
 
 def validate_play(
@@ -327,10 +350,21 @@ def validate_play(
     drawn: Sequence[Card],
     lead_cards: Sequence[Card],
     first_round: bool,
+    allow_mono_sweep: bool = False,
 ) -> int:
     """Exact mirror of Java HandPanel.checkPlayRule(). Returns ERR_* code (0 = valid)."""
     n_drawn = len(drawn)
-    if n_drawn == 0 or n_drawn > 2:
+    is_sweep_lead = (
+        not lead_cards
+        and allow_mono_sweep
+        and not first_round
+        and n_drawn >= 2
+        and n_drawn == len(hand)
+        and all(c.suit == drawn[0].suit for c in drawn[1:])
+    )
+    is_sweep_follow = bool(lead_cards) and len(lead_cards) > 2
+
+    if n_drawn == 0 or (n_drawn > 2 and not is_sweep_lead and not is_sweep_follow):
         return ERR_CARD_NUM_EXCESS
 
     if lead_cards and n_drawn != len(lead_cards):
@@ -343,6 +377,8 @@ def validate_play(
         # Leading
         if first_round and any(c.alias != OPENER for c in drawn):
             return ERR_ILLEGAL_FIRST_LEAD
+        if is_sweep_lead:
+            return ERR_NORMAL
         if not first_round and n_drawn == 2 and not is_pair(drawn):
             return ERR_ILLEGAL_DOUBLE_LEAD
         return ERR_NORMAL
@@ -950,7 +986,17 @@ class DoubleHeartsRoom:
                 return False, "card_not_in_hand", None
             drawn.append(hand_map[cid])
 
-        code = validate_play(info.hand, drawn, self.lead_cards, self.first_round)
+        allow_sweep = (
+            not self.lead_cards
+            and can_mono_suit_sweep(info.hand, self.seat_voids, seat, self.first_round)
+        )
+        code = validate_play(
+            info.hand,
+            drawn,
+            self.lead_cards,
+            self.first_round,
+            allow_mono_sweep=allow_sweep,
+        )
         if code != ERR_NORMAL:
             return False, f"err:{code}", None
 
@@ -1136,6 +1182,7 @@ class DoubleHeartsRoom:
             "currentTurn": self.current_turn,
             "currentTrick": current_trick_out,
             "leadCards": [c.to_dict() for c in self.lead_cards],
+            "seatVoids": [sorted(v) for v in self.seat_voids],
             "lastTrick": {str(k): v for k, v in self.last_trick.items()},
             "showScoreboard": self.show_scoreboard,
             "lastFrameScores": list(self.last_frame_scores),
