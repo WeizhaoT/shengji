@@ -106,10 +106,70 @@ def _build_belief_context(room: ShengjiRoom, my_seat: int, meta: dict) -> Dict[s
         tractor_checks=checks, blocked_pairs=blocked_pairs,
     )
     ctx["allocation"] = _allocation_plan(ctx)
+    ctx["dealer_void_plans"] = _build_dealer_void_plans(ctx, played)
     return ctx
 
 
-def _weight(ctx: dict, alias: str, dest: int) -> float:
+def _build_dealer_void_plans(ctx: dict, played: List[Counter]) -> List[Tuple[float, tuple]]:
+    """Precompute feasible hidden dealer-void bury hypotheses (calibrated to logs & sims).
+
+    Real logs (39 frames): 59% of dealer hands void >=1 side suit (18.6%/suit; 36.4% when opp holds 8+).
+    Simulated v5 (400 hands): 74.5% void >=1 side suit (22.9%/suit; 38.3% when opp holds 8+).
+    """
+    dealer = ctx.get("dealer")
+    if (
+        dealer is None
+        or ctx.get("my_seat") == dealer
+        or not ctx.get("hide_kitty")
+        or ctx.get("kitty_need", 0) <= 0
+        or ctx.get("partial")
+    ):
+        return []
+    # Count how many cards of each non-trump suit dealer has already shown publicly
+    d_played_suit: Dict[int, int] = {}
+    for a, cnt in played[dealer].items():
+        es = ctx["meta"][a][0]
+        if es != 0:
+            d_played_suit[es] = d_played_suit.get(es, 0) + cnt
+    fixed_d_suits = {ctx["meta"][a][0] for a in ctx["fixed"].get(dealer, ())}
+    # If dealer already revealed a known side void in play, no need to boost a second hidden void
+    if any(es != 0 for es in ctx["hard_voids"][dealer]):
+        return []
+
+    unseen_by_suit: Dict[int, int] = {}
+    for a in ctx["rem_aliases"]:
+        es = ctx["meta"][a][0]
+        if es != 0:
+            unseen_by_suit[es] = unseen_by_suit.get(es, 0) + 1
+
+    # Also collect non-trump suit indices present in meta (3 in suit trump, 4 in NT)
+    side_suits = sorted({es for es, _, _ in ctx["meta"].values() if es != 0})
+    eligible: List[Tuple[int, float, tuple]] = []
+    for es in side_suits:
+        if es in fixed_d_suits or d_played_suit.get(es, 0) > 0:
+            continue
+        if es in ctx["hard_voids"][dealer]:
+            continue
+        try:
+            plan = _allocation_plan(ctx, extra_dealer_void=es)
+        except ValueError:
+            continue
+        # Shorter unseen count => defender holds more => sharply higher odds dealer had 0-4 and buried void!
+        u_s = unseen_by_suit.get(es, 0)
+        w = 1.0 / ((u_s + 1.0) ** 3.0)
+        eligible.append((es, w, plan))
+
+    if not eligible:
+        return []
+    # Calibrated total hidden-void probability (~0.64 when 3 side suits untested, ~0.68 for NT)
+    total_void_p = min(0.68, 0.24 * len(eligible))
+    w_sum = sum(w for _, w, _ in eligible)
+    if w_sum <= 0:
+        return []
+    return [(total_void_p * (w / w_sum), plan) for _, w, plan in eligible]
+
+
+def _weight(ctx: dict, alias: str, dest: int, extra_dealer_void: Optional[int] = None) -> float:
     """Soft tendencies only affect the relative weights of feasible deals."""
     suit, rank, points = ctx["meta"][alias]
     if dest == _OMITTED:
@@ -119,9 +179,10 @@ def _weight(ctx: dict, alias: str, dest: int) -> float:
             return 0.06
         if alias[0] == "A":
             return 0.25
-        if points:
-            return 0.65
-        return 4.6 if rank <= 5 else 2.1
+        base_k = 0.65 if points else (4.6 if rank <= 5 else 2.1)
+        if extra_dealer_void is not None and suit == extra_dealer_void:
+            return base_k * 2.2
+        return base_k
     if suit == 0:
         weight = 1.55 if dest in ctx["called_seats"] else 1.0
         if dest in ctx.get("ruffed_seats", ()):
@@ -134,7 +195,7 @@ def _weight(ctx: dict, alias: str, dest: int) -> float:
     return 1.0
 
 
-def _allocation_plan(ctx: dict):
+def _allocation_plan(ctx: dict, extra_dealer_void: Optional[int] = None):
     sizes = ctx["target_sizes"]
     fixed = ctx["fixed"]
     no_pairs = ctx.get("no_pairs", [set() for _ in range(4)])
@@ -144,12 +205,15 @@ def _allocation_plan(ctx: dict):
     calls = ctx.get("dealer_calls", Counter())
     if calls - remaining:
         raise ValueError("Dealer's declarations conflict with known cards")
+    dealer = ctx.get("dealer")
     capacity = [0] * 6
     for s in ctx["others"]:
         capacity[s] = sizes[s] - len(fixed[s])
         for a, n in Counter(fixed[s]).items():
             suit = ctx["meta"][a][0]
-            if (suit in ctx["hard_voids"][s] or a in excluded[s]
+            if (suit in ctx["hard_voids"][s]
+                    or (extra_dealer_void is not None and s == dealer and suit == extra_dealer_void)
+                    or a in excluded[s]
                     or (n > 1 and (suit in no_pairs[s] or a in blocked_pairs[s]))):
                 raise ValueError("Declared cards conflict with public follow history")
     capacity[_KITTY] = ctx["kitty_need"]
@@ -167,7 +231,9 @@ def _allocation_plan(ctx: dict):
     for a, count in remaining.items():
         suit = ctx["meta"][a][0]
         eligible = [d for d in dests if d >= _KITTY or (
-            suit not in ctx["hard_voids"][d] and a not in excluded[d]
+            suit not in ctx["hard_voids"][d]
+            and not (extra_dealer_void is not None and d == dealer and suit == extra_dealer_void)
+            and a not in excluded[d]
             and not ((suit in no_pairs[d] or a in blocked_pairs[d]) and a in fixed[d]))]
         # The game has at most two copies of any alias. A shown dealer
         # card has to be in the dealer's hand or the kitty.
@@ -194,7 +260,7 @@ def _allocation_plan(ctx: dict):
             extra = [(i, n - minima[i]) for i, n in enumerate(costs_here) if n > minima[i]]
             w = float(multiplicity)
             for d in option:
-                w *= _weight(ctx, a, d)
+                w *= _weight(ctx, a, d, extra_dealer_void=extra_dealer_void)
             if (count == 2 and option[0] == option[1] and option[0] < _KITTY
                     and (a in (BIG_JOKER, SMALL_JOKER) or a[0] == ctx.get("tr"))
                     and option[0] not in ctx["called_seats"]):
@@ -207,12 +273,31 @@ def _allocation_plan(ctx: dict):
     return capacity, slack, groups
 
 
+def _pick_plan(ctx: dict, rng: random.Random):
+    vplans = ctx.get("dealer_void_plans")
+    if vplans:
+        r = rng.random()
+        acc = 0.0
+        for p, plan in vplans:
+            acc += p
+            if r < acc:
+                return plan
+    return ctx.get("allocation")
+
+
 def _sample_world_bayesian(ctx: dict, rng: random.Random) -> Tuple[List[List[FCard]], List[FCard]]:
     checks = ctx.get("tractor_checks", ())
     if not checks:
-        return _allocate(ctx, rng)
+        try:
+            return _allocate(ctx, rng, plan=_pick_plan(ctx, rng))
+        except ValueError:
+            return _allocate(ctx, rng, plan=ctx.get("allocation"))
     for _ in range(12):
-        hands, kitty = _allocate(ctx, rng)
+        plan = _pick_plan(ctx, rng)
+        try:
+            hands, kitty = _allocate(ctx, rng, plan=plan)
+        except ValueError:
+            hands, kitty = _allocate(ctx, rng, plan=ctx.get("allocation"))
         for seat, suit, length, known in checks:
             holding = known + [SCard(c[0], c[4]) for c in hands[seat] if c[1] == suit]
             if extract_tractor_orders(holding, ctx["ts"], ctx["tr"], length):
@@ -222,8 +307,9 @@ def _sample_world_bayesian(ctx: dict, rng: random.Random) -> Tuple[List[List[FCa
     raise ValueError("No sampled holding consistent with tractor history")
 
 
-def _allocate(ctx: dict, rng: random.Random) -> Tuple[List[List[FCard]], List[FCard]]:
-    plan = ctx.get("allocation")
+def _allocate(ctx: dict, rng: random.Random, plan=None) -> Tuple[List[List[FCard]], List[FCard]]:
+    if plan is None:
+        plan = ctx.get("allocation")
     if plan is None:
         plan = _allocation_plan(ctx)
     capacity, slack, groups = map(list, plan)

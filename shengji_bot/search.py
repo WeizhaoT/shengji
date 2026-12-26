@@ -68,7 +68,8 @@ class Deal:
                 )
                 if forced is not None:
                     ids = {c.card_id for c in forced.cards}
-                    play = [c for c in play if c[0] in ids]
+                    reduced = [c for c in play if c[0] in ids]
+                    play = reduced if reduced else play[:1]
         hands = hands.copy()
         hands[seat] = base._remove_cards(hands[seat], play)
         trick = trick + [(seat, play)]

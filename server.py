@@ -1405,7 +1405,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 return
             if self.room.phase not in (SPhase.DEALING, SPhase.CALLING):
                 return
-            if SHENGJI_BOT_VERSION == "v2":
+            if SHENGJI_BOT_VERSION in ("v2", "v5", "v6"):
                 card_ids = self._compute_ai_suggestion(seat, "CALL")
             if not card_ids and self.room.phase != SPhase.CALLING:
                 return

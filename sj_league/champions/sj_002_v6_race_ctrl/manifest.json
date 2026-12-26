@@ -1,0 +1,39 @@
+{
+  "id": "sj_002_v6_race_ctrl",
+  "generation": 2,
+  "name": "v6_race_ctrl",
+  "kind": "module",
+  "module_name": "shengji_ai_v6",
+  "parent_id": "sj_001_v5_crn",
+  "snapshot_dir": "champions/sj_002_v6_race_ctrl",
+  "files": {
+    "shengji_ai_v6.py": "cbe40f3303f59bad2b72849cc001ae535014d5a86e015badab587953a6d0850c"
+  },
+  "promoted_at": "2026-12-26T11:27:19",
+  "eval_vs_parent": {
+    "pooled_pairs": 90,
+    "pooled_hands": 180,
+    "seatings_per_deal": 2,
+    "seating_rule": "opposite_partners_(0,2)_vs_(1,3)",
+    "net_levels_mean": 0.05,
+    "net_pts_mean": 2.08,
+    "pair_wins": 26,
+    "pair_losses": 17,
+    "pair_ties": 47,
+    "final4_round_robin_rank": 1,
+    "final4_round_robin_record": "3/0/0 (9 pts)",
+    "stage1_vs_v5": {
+      "pairs": 40,
+      "diff": 0.025,
+      "t": 0.317,
+      "pts": 2.06
+    },
+    "final4_vs_v5": {
+      "pairs": 50,
+      "diff": 0.07,
+      "t": 1.107,
+      "pts": 2.1
+    }
+  },
+  "notes": "用户批准晋级：四强循环赛全胜夺冠 (3/0/0, 9pts, +0.090级/+3.57分)；对v5两轮合计90副(180局) 26/17/47 (+0.050级/+2.08分)。"
+}

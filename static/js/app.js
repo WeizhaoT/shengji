@@ -402,30 +402,37 @@
     const minAvt = 100;
     const maxAvt = 150;
     const availW = w - 40 - 320;
-    const maxTabByH = h - 460;
-    const maxAvtByH = Math.floor((h - 350) / 4);
+    const maxTabByH = h - 360;
+    const maxAvtByH = Math.max(minAvt, Math.floor((h - 360) / 4) - 10);
 
     let tabScale, avtScale;
     if (maxTabByH <= minTab) {
       tabScale = minTab;
-      avtScale = proj(minAvt, Math.floor((availW - tabScale) / 5), maxAvtByH);
+      avtScale = proj(minAvt, Math.floor((availW - tabScale) / 5) - 10, maxAvtByH);
     } else if (maxAvtByH <= minAvt) {
       avtScale = minAvt;
-      tabScale = proj(minTab, availW - 5 * avtScale, maxTabByH);
-    } else if (availW >= maxTabByH + 5 * maxAvtByH) {
+      tabScale = proj(minTab, availW - 5 * (avtScale + 10), maxTabByH);
+    } else if (availW >= maxTabByH + 5 * (maxAvtByH + 10)) {
       tabScale = proj(minTab, maxTabByH, maxTab);
-      avtScale = proj(minAvt, maxTabByH, maxAvt);
-    } else if (availW <= minTab + 500) {
+      avtScale = proj(minAvt, maxAvtByH, maxAvt);
+    } else if (availW <= minTab + 5 * (minAvt + 10)) {
       tabScale = minTab;
       avtScale = minAvt;
     } else {
-      const loT = Math.max(availW - 5 * maxAvtByH, minTab);
-      const hiT = Math.min(availW - 500, maxTabByH);
-      const loA = Math.max(Math.floor((availW - maxTabByH) / 5), minAvt);
-      const hiA = Math.min(Math.floor((availW - minTab) / 5), maxAvtByH);
-      tabScale = Math.min(maxTab, Math.floor(loT + ((hiT - loT) * 4) / 5));
-      avtScale = Math.min(maxAvt, Math.floor(loA + (hiA - loA) / 5));
+      const loT = Math.max(availW - 5 * (maxAvtByH + 10), minTab);
+      const hiT = Math.min(availW - 5 * (minAvt + 10), maxTabByH);
+      const loA = Math.max(Math.floor((availW - maxTabByH) / 5) - 10, minAvt);
+      const hiA = Math.min(Math.floor((availW - minTab) / 5) - 10, maxAvtByH);
+      tabScale = Math.min(maxTab, Math.max(minTab, Math.floor(loT + ((hiT - loT) * 4) / 5)));
+      avtScale = Math.min(maxAvt, Math.max(minAvt, Math.floor(loA + (hiA - loA) / 5)));
     }
+    // Guarantee 5x4 avatar grid never overflows horizontally or vertically.
+    const maxAvtFitW = Math.floor((w - (minTab + 320) + 10) / 5) - 10;
+    const maxAvtFitH = Math.floor((h - 320 + 10) / 4) - 10;
+    avtScale = Math.max(64, Math.min(avtScale, maxAvtFitW, maxAvtFitH));
+    const maxTabFitH = Math.max(minTab, h - 300);
+    const maxTabFitW = Math.max(minTab, w - (5 * (avtScale + 10) - 10) - 340);
+    tabScale = Math.max(minTab, Math.min(tabScale, maxTabFitW, maxTabFitH));
 
     let leftW = tabScale + 320;
     let rightW = 5 * (avtScale + 10) - 10;
@@ -433,14 +440,19 @@
     if (extraW >= 0) {
       leftW += Math.floor((extraW * 4) / 5);
       rightW = w - leftW;
+    } else {
+      leftW = Math.max(tabScale + 280, w - rightW);
+      rightW = w - leftW;
     }
 
+    const headerH = 320;
     const avtGridH = 4 * (avtScale + 10) - 10;
-    const txtGap = Math.max(0, Math.min(100, h - 240 - avtGridH));
+    const txtGap = Math.max(0, Math.min(60, h - headerH - avtGridH));
     const rightX0 = leftW;
-    const gridX = leftW + Math.floor((rightW - (5 * (avtScale + 10) - 10)) / 2);
-    const nameY = Math.max(0, Math.floor((h - 240 - txtGap - avtGridH) / 2));
-    const gridY = nameY + 320 + txtGap;
+    const gridW = 5 * (avtScale + 10) - 10;
+    const gridX = leftW + Math.max(0, Math.floor((rightW - gridW) / 2));
+    const nameY = Math.max(0, Math.floor((h - headerH - txtGap - avtGridH) / 2));
+    const gridY = nameY + headerH + txtGap;
 
     const tabX = Math.floor((leftW - tabScale) / 2);
     const tabX2 = Math.floor((leftW + tabScale) / 2);
@@ -508,7 +520,6 @@
       height: "80px",
     });
 
-    const gridW = 5 * (avtScale + 10) - 10;
     Object.assign(avatarGrid.style, {
       left: `${gridX}px`,
       top: `${gridY}px`,
@@ -967,6 +978,7 @@
       if (sa !== sb) return sa - sb;
       return C.rankVal(b) - C.rankVal(a);
     });
+    const availW = overlay.clientWidth || fullWindow.clientWidth || window.innerWidth;
     const renderFlat = (el, absSeat, dirLbl) => {
       const sorted = sortBySuit(hands[absSeat] || []);
       let prev = null;
@@ -978,7 +990,7 @@
       }).join("");
       el.innerHTML = `${headHtml(absSeat, dirLbl)}<div class="dh-end-row">${inner}</div>`;
       const row = el.querySelector(".dh-end-row");
-      if (row) fitOverlap(row, Math.max(300, window.innerWidth - 64));
+      if (row) fitOverlap(row, Math.max(300, availW - 64));
     };
     const renderSuitRows = (el, absSeat, dirLbl) => {
       const sorted = sortBySuit(hands[absSeat] || []);
@@ -995,7 +1007,7 @@
         rows.push(`<div class="dh-suit-row"><span class="dh-suit-tag ${suitMeta[s].cls}">${suitMeta[s].sym}</span><div class="dh-suit-cards">${list.map((c, idx) => cardHtml(c, idx)).join("")}</div></div>`);
       }
       el.innerHTML = `${headHtml(absSeat, dirLbl)}${rows.join("")}`;
-      const sideAvail = Math.max(130, Math.min(255, (window.innerWidth - Math.min(500, window.innerWidth * 0.50)) / 2 - 58));
+      const sideAvail = Math.max(130, Math.min(255, (availW - Math.min(500, availW * 0.46)) / 2 - 58));
       el.querySelectorAll(".dh-suit-cards").forEach((row) => fitOverlap(row, sideAvail));
     };
 
@@ -1429,8 +1441,31 @@
     return true;
   }
 
+  function shouldAutoLeadSingle2C(st) {
+    if (!st || st.phase !== "PLAYING" || !st.firstRound) return false;
+    const me = st.yourSeat;
+    if (me === null || me === undefined) return false;
+    if (st.currentTurn !== me) return false;
+    if (st.leadCards && st.leadCards.length > 0) return false;
+    const meInfo = st.seats && st.seats[me];
+    if (!meInfo || meInfo.autoPlay) return false;
+    const c2s = (st.myHand || []).filter((c) => c.alias === "2C");
+    return c2s.length === 1;
+  }
+
+  function getAutoPlayTargetIds(st) {
+    if (shouldAutoFollowAll(st) || shouldAutoMonoSweep(st)) {
+      return (st.myHand || []).map((c) => c.id);
+    }
+    if (shouldAutoLeadSingle2C(st)) {
+      const c2 = (st.myHand || []).find((c) => c.alias === "2C");
+      return c2 ? [c2.id] : null;
+    }
+    return null;
+  }
+
   function shouldAutoPlayAll(st) {
-    return shouldAutoFollowAll(st) || shouldAutoMonoSweep(st);
+    return shouldAutoFollowAll(st) || shouldAutoMonoSweep(st) || shouldAutoLeadSingle2C(st);
   }
 
   function cancelAutoFollowAll() {
@@ -1442,7 +1477,8 @@
   }
 
   function maybeAutoFollowAll() {
-    if (!shouldAutoPlayAll(state)) {
+    const targetIds = getAutoPlayTargetIds(state);
+    if (!targetIds || targetIds.length === 0) {
       cancelAutoFollowAll();
       return false;
     }
@@ -1453,17 +1489,15 @@
     autoFollowAllKey = key;
     const capturedFid = state.frameId;
     const capturedTseq = state.turnSeq;
-    const ids = state.myHand.map((c) => c.id);
-    selectedCardIds = new Set(ids);
+    selectedCardIds = new Set(targetIds);
     renderHandPanel();
     autoFollowAllTimer = setTimeout(() => {
       autoFollowAllTimer = null;
       if (autoFollowAllKey !== key) return;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       if (state.frameId !== capturedFid || state.turnSeq !== capturedTseq) return;
-      if (!shouldAutoPlayAll(state)) return;
-      const playIds = (state.myHand || []).map((c) => c.id);
-      if (playIds.length === 0) return;
+      const playIds = getAutoPlayTargetIds(state);
+      if (!playIds || playIds.length === 0) return;
       selectedCardIds.clear();
       sendAction("PLAY", { cardIds: playIds, turnSeq: state.turnSeq });
     }, 350);

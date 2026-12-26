@@ -231,11 +231,12 @@ def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
 def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
     """Select which exposable cards (TC/JD/QS/AH) to expose for positive EV.
 
-    Grounded in classic Gongzhu 卖牌 heuristics:
-      - JD (羊): only with real control (AD, or KD+QD + length, or very long diamonds)
-      - TC (变压器): only with moon-like hand or genuinely clean hand + protected JD
-      - QS (猪): expose when short with an immediate void, or long & cushioned to dump
-      - AH (红桃A): only with strong moon hand or very short/safe heart holding
+    Grounded in classic Gongzhu 卖牌 heuristics and real-match audits:
+      - JD (羊): require real top control (AD, or KD with strong length) — avoid short/weak exposes
+      - TC (变压器): expose with moon-like hands, clean protected JD, or long clean club hands
+      - QS (猪): avoid mid-length/no-void hands (e.g. 5 spades, shortest side 6); expose when
+        short with an immediate void, or long (8+ / cushioned 6+ with short side) with low spades
+      - AH (红桃A): expose on strong moon hands (10+ with high/short support or AH pair) or very short safe AH
     """
     info = room.seats[seat]
     if info is None:
@@ -249,33 +250,67 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
 
     ad_cnt = sum(1 for c in diamonds if c.alias == "AD")
     kd_cnt = sum(1 for c in diamonds if c.alias == "KD")
+    qd_cnt = sum(1 for c in diamonds if c.alias == "QD")
+    jd_cnt = sum(1 for c in diamonds if c.alias == "JD")
+    ah_cnt = sum(1 for c in hearts if c.alias == "AH")
+    qs_cnt = sum(1 for c in spades if c.alias == "QS")
     high_diamonds = sum(1 for c in diamonds if c.rank_value >= 12)
     high_hearts = sum(1 for c in hearts if c.rank_value >= 11)
     neg_hearts = sum(1 for c in hearts if c.is_negative_heart)
     low_hearts = sum(1 for c in hearts if c.rank_value <= 4)
-    moon_like = (
-        len(hearts) >= (11 if num_decks == 2 else 6)
-        and high_hearts >= (4 if num_decks == 2 else 2)
-    )
     has_jd = any(c.is_sheep for c in hand)
-    has_qs = any(c.is_pig for c in hand)
+    has_qs = qs_cnt > 0
     high_spades = sum(1 for c in spades if c.rank_value >= 13)
     spades_below_q = sum(1 for c in spades if c.rank_value < 12)
+    low_spades_tiny = sum(1 for c in spades if c.rank_value <= 8)
     short_non_spade = min(sum(1 for c in hand if c.suit == s) for s in ("C", "D", "H"))
     short_non_heart = min(sum(1 for c in hand if c.suit == s) for s in ("C", "D", "S"))
     clean_spades = (not has_qs) and high_spades == 0
-    clean_hearts = (high_hearts == 0) and neg_hearts <= (1 if num_decks == 2 else 0)
+    moon_like = (
+        (len(hearts) >= (11 if num_decks == 2 else 6) and high_hearts >= (4 if num_decks == 2 else 2))
+        or (
+            len(hearts) >= (10 if num_decks == 2 else 6)
+            and high_hearts >= (4 if num_decks == 2 else 2)
+            and (short_non_heart <= 3 or ah_cnt >= 2)
+        )
+        or (
+            len(hearts) >= (10 if num_decks == 2 else 6)
+            and high_hearts >= (3 if num_decks == 2 else 2)
+            and short_non_heart <= 3
+            and clean_spades
+        )
+    )
+    moon_tc_ready = (
+        clean_spades
+        and len(hearts) >= (12 if num_decks == 2 else 7)
+        and high_hearts >= (5 if num_decks == 2 else 3)
+    )
 
     chosen: List[int] = []
     for c in hand:
         if not c.is_exposable:
             continue
         if c.alias == "JD":
-            protected_jd = (
-                (ad_cnt >= 1 and len(diamonds) >= (4 if num_decks == 2 else 3))
-                or (kd_cnt >= 1 and high_diamonds >= 2 and len(diamonds) >= (6 if num_decks == 2 else 4))
-                or (len(diamonds) >= (8 if num_decks == 2 else 5) and high_diamonds >= 1)
-            )
+            if jd_cnt >= 2:
+                # Pair of Sheep (JD,JD) is vulnerable to forced pair-follow wipeout against
+                # any unseen higher diamond pair (QD,QD / KD,KD / AD,AD). Only expose when
+                # mathematically immune to higher diamond pairs in 2-deck play.
+                if num_decks == 2:
+                    immune_higher_d_pairs = (
+                        (ad_cnt >= 2)
+                        or (ad_cnt >= 1 and kd_cnt >= 2)
+                        or (ad_cnt >= 1 and kd_cnt >= 1 and qd_cnt >= 1)
+                    )
+                    protected_jd = immune_higher_d_pairs and (ad_cnt >= 2 or len(diamonds) >= 6)
+                else:
+                    protected_jd = ad_cnt >= 1 and len(diamonds) >= 3
+            else:
+                protected_jd = (
+                    (ad_cnt >= 2)
+                    or (ad_cnt >= 1 and len(diamonds) >= (6 if num_decks == 2 else 3))
+                    or (kd_cnt >= 1 and high_diamonds >= 2 and len(diamonds) >= (8 if num_decks == 2 else 4))
+                    or (len(diamonds) >= (10 if num_decks == 2 else 6) and (ad_cnt + kd_cnt) >= 1)
+                )
             if protected_jd:
                 chosen.append(c.card_id)
         elif c.alias == "TC":
@@ -283,41 +318,68 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
                 has_jd
                 and ad_cnt >= 1
                 and clean_spades
-                and clean_hearts
+                and high_hearts <= 1
+                and len(hearts) <= (5 if num_decks == 2 else 3)
                 and len(diamonds) >= (5 if num_decks == 2 else 3)
             )
-            ultra_clean = (
+            long_club_clean = (
+                clean_spades
+                and len(clubs) >= (8 if num_decks == 2 else 4)
+                and len(hearts) <= (6 if num_decks == 2 else 3)
+                and high_hearts <= (2 if num_decks == 2 else 1)
+                and (short_non_spade <= 3 or ad_cnt >= 1 or len(clubs) >= (10 if num_decks == 2 else 5))
+            )
+            club_mid_clean = (
                 clean_spades
                 and high_hearts == 0
-                and neg_hearts == 0
-                and len(clubs) >= (5 if num_decks == 2 else 3)
-                and short_non_spade <= 2
+                and neg_hearts <= (4 if num_decks == 2 else 2)
+                and len(clubs) >= (7 if num_decks == 2 else 4)
+                and (short_non_spade <= 3 or ad_cnt >= 1)
             )
-            if moon_like or strong_jd_clean or ultra_clean:
+            void_clean = (
+                clean_spades
+                and short_non_spade <= 1
+                and len(clubs) >= (6 if num_decks == 2 else 4)
+                and high_hearts <= 1
+                and len(hearts) <= (5 if num_decks == 2 else 3)
+            )
+            if moon_tc_ready or strong_jd_clean or long_club_clean or club_mid_clean or void_clean:
                 chosen.append(c.card_id)
         elif c.alias == "AH":
+            ah_pair_power = (
+                ah_cnt >= 2
+                and len(hearts) >= (8 if num_decks == 2 else 5)
+                and high_hearts >= (3 if num_decks == 2 else 2)
+                and (short_non_heart <= 2 or (ad_cnt >= 1 and len(diamonds) >= (6 if num_decks == 2 else 4)))
+            )
             short_safe_ah = (
                 len(hearts) <= 1
                 or (len(hearts) <= 2 and low_hearts >= 1 and short_non_heart <= 1)
             )
-            if moon_like or short_safe_ah:
+            if moon_like or ah_pair_power or short_safe_ah:
                 chosen.append(c.card_id)
         elif c.alias == "QS":
-            # Only expose QS when we have a realistic escape plan (short void or long low cushion)
+            # Avoid exposing QS in mid-length spades with no short side suit (e.g. 5 spades, shortest side 6).
             escape_short = (
                 high_spades == 0
-                and len(spades) <= (3 if num_decks == 2 else 2)
-                and short_non_spade <= 1
+                and len(spades) <= (2 if num_decks == 2 else 1)
+                and short_non_spade <= (0 if qs_cnt >= 2 else 1)
             )
             escape_long = (
-                high_spades == 0
-                and spades_below_q >= (4 if num_decks == 2 else 2)
-                and len(spades) >= (5 if num_decks == 2 else 3)
+                len(spades) >= (8 if num_decks == 2 else 5)
+                and spades_below_q >= (5 if num_decks == 2 else 3)
+                and low_spades_tiny >= (3 if num_decks == 2 else 2)
+                and (
+                    high_spades == 0
+                    or (len(spades) >= (9 if num_decks == 2 else 6) and low_spades_tiny >= (4 if num_decks == 2 else 2))
+                )
             )
             escape_cushion = (
-                spades_below_q >= (4 if num_decks == 2 else 2)
-                and short_non_spade <= 1
-                and high_spades <= 1
+                high_spades == 0
+                and short_non_spade <= 2
+                and len(spades) >= (6 if num_decks == 2 else 4)
+                and low_spades_tiny >= (3 if num_decks == 2 else 2)
+                and qs_cnt == 1
             )
             if has_qs and (escape_short or escape_long or escape_cushion):
                 chosen.append(c.card_id)
@@ -559,8 +621,8 @@ def _dh_discard_score(
     if c.suit == "S" and c.rank_value >= 13 and not actor_has_qs:
         return 24.0 + (c.rank_value - 12) * 6.0  # shed dangerous AS/KS!
     if c.suit == "S" and c.rank_value < 12 and actor_has_qs:
-        return -6.0  # preserve low spades to cushion own QS
-    return c.rank_value * 0.4
+        return -6.0 + c.rank_value * 0.2  # preserve low spades to cushion own QS
+    return c.rank_value * 1.5  # prefer discarding highest non-scored single card over small duckers
 
 
 def _dh_rollout_pick(
@@ -804,209 +866,481 @@ def _dh_distinct_legal_plays(room: DoubleHeartsRoom, seat: int) -> List[List[Car
     return plays or [[hand[0]]]
 
 
-def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 32, max_horizon: int = 12) -> List[int]:
-    """Risk-aware determinized evaluation for DoubleHearts maximizing relative final score."""
+# Compact integer tables for fast DoubleHearts rollouts (10-15x faster than Card objects).
+# code = ((suit_idx * 13 + (rank_val - 2)) * 3) + exposed   in 0..155  (C=0, D=1, S=2, H=3)
+_DH_SUIT_INT = {"C": 0, "D": 1, "S": 2, "H": 3}
+_DH_I_SUIT = [0] * 156
+_DH_I_RANK = [0] * 156
+_DH_I_ALIAS = [0] * 156
+_DH_I_EXP = [0] * 156
+_DH_I_KIND = [0] * 156  # 0=plain, 1=TC, 2=JD, 4=QS, 8=negH, 16=lowH
+_DH_I_R1_BAN = [False] * 156
+_DH_I_UNIT_VAL = [0] * 156  # value for base_score=10; scale by base_score / 10.0
+
+for _s in range(4):
+    for _r in range(2, 15):
+        _ai = _s * 13 + (_r - 2)
+        for _e in range(3):
+            _cc = _ai * 3 + _e
+            _DH_I_SUIT[_cc] = _s
+            _DH_I_RANK[_cc] = _r
+            _DH_I_ALIAS[_cc] = _ai
+            _DH_I_EXP[_cc] = _e
+            if _s == 0 and _r == 10:
+                _DH_I_KIND[_cc] = 1
+                _DH_I_UNIT_VAL[_cc] = 50 << _e
+            elif _s == 1 and _r == 11:
+                _DH_I_KIND[_cc] = 2
+                _DH_I_UNIT_VAL[_cc] = 100 << _e
+            elif _s == 2 and _r == 12:
+                _DH_I_KIND[_cc] = 4
+                _DH_I_UNIT_VAL[_cc] = -100 << _e
+                _DH_I_R1_BAN[_cc] = True
+            elif _s == 3 and _r > 4:
+                _DH_I_KIND[_cc] = 8
+                _v = -10 + (-10 * (_r - 10) if _r >= 11 else 0)
+                _DH_I_UNIT_VAL[_cc] = _v << _e
+                _DH_I_R1_BAN[_cc] = True
+            elif _s == 3:
+                _DH_I_KIND[_cc] = 16
+
+
+def _dh_card_code(c: Card) -> int:
+    return (_DH_SUIT_INT[c.suit] * 13 + (c.rank_value - 2)) * 3 + min(2, c.exposed)
+
+
+def _dh_i_winner(tcodes: List[List[int]], leader: int) -> int:
+    lead = tcodes[0]
+    ll = len(lead)
+    n = len(tcodes)
+    if ll > 2:
+        return leader & 3
+    ls = _DH_I_SUIT[lead[0]]
+    if ll == 1:
+        br = _DH_I_RANK[lead[0]]
+        wo = 0
+        for i in range(1, n):
+            cc = tcodes[i][0]
+            if _DH_I_SUIT[cc] == ls:
+                r = _DH_I_RANK[cc]
+                if r > br:
+                    br = r
+                    wo = i
+        return (leader + wo) & 3
+    p0, p1 = lead[0], lead[1]
+    if _DH_I_ALIAS[p0] != _DH_I_ALIAS[p1]:
+        return leader & 3
+    br = _DH_I_RANK[p0]
+    best_pair = True
+    non_d = ls != 1
+    wo = 0
+    for i in range(1, n):
+        pl = tcodes[i]
+        a, b = pl[0], pl[1]
+        if _DH_I_SUIT[a] != ls or _DH_I_SUIT[b] != ls:
+            continue
+        ra, rb = _DH_I_RANK[a], _DH_I_RANK[b]
+        mr = ra if ra >= rb else rb
+        cp = ra == rb
+        if (mr > br and best_pair == cp) or (non_d and best_pair and not cp):
+            br = mr
+            wo = i
+            best_pair = cp
+    return (leader + wo) & 3
+
+
+def _dh_i_tc_marg(w_sc: float, w_ntc: int, w_tcc: int, w_tce: int, tc_exp: int, mult_exp: float, mult_get: float) -> float:
+    if w_ntc <= 0:
+        return -12.0 * (1 + tc_exp)
+    om = (1.0 + w_tce * mult_exp + w_tcc * mult_get) if w_tcc > 0 else 1.0
+    nme = tc_exp if (w_tcc == 0 or tc_exp > w_tce) else w_tce
+    nm = 1.0 + nme * mult_exp + (w_tcc + 1) * mult_get
+    return (w_sc / om if om > 1e-6 else w_sc) * (nm - om)
+
+
+def _dh_i_discard_sc(
+    cc: int,
+    ws: int,
+    a_sc: List[float],
+    a_ntc: List[int],
+    a_tcc: List[int],
+    a_tce: List[int],
+    a_h: List[int],
+    moon_t: int,
+    has_qs: bool,
+    v_scale: float,
+    mult_exp: float,
+    mult_get: float,
+    moon_feed_h: int,
+) -> float:
+    k = _DH_I_KIND[cc]
+    if k == 4:
+        return (-_DH_I_UNIT_VAL[cc] * v_scale) * 1.6 + 20.0
+    if k == 2:
+        return -(_DH_I_UNIT_VAL[cc] * v_scale) * 1.5 - 30.0
+    if k == 1:
+        return -_dh_i_tc_marg(a_sc[ws], a_ntc[ws], a_tcc[ws], a_tce[ws], _DH_I_EXP[cc], mult_exp, mult_get) * 1.15
+    if k == 8:
+        hv = -(_DH_I_UNIT_VAL[cc] * v_scale)
+        if ws == moon_t and a_h[ws] >= moon_feed_h:
+            return -hv * 0.65 - 15.0
+        return hv * 1.35 + _DH_I_RANK[cc] * 0.3
+    if k == 16:
+        if ws == moon_t and a_h[ws] >= moon_feed_h:
+            return -18.0
+        return 1.5
+    su = _DH_I_SUIT[cc]
+    r = _DH_I_RANK[cc]
+    if su == 2 and r >= 13 and not has_qs:
+        return 24.0 + (r - 12) * 6.0
+    if su == 2 and r < 12 and has_qs:
+        return -6.0 + r * 0.2
+    return r * 1.5
+
+
+def _dh_i_trick_ev(
+    cards: List[int],
+    w_sc: float,
+    w_ntc: int,
+    w_tcc: int,
+    w_tce: int,
+    w_h: int,
+    moon_t: int,
+    ws: int,
+    v_scale: float,
+    mult_exp: float,
+    mult_get: float,
+    moon_feed_h: int,
+) -> float:
+    m = (1.0 + w_tce * mult_exp + w_tcc * mult_get) if w_tcc > 0 else 1.0
+    val = 0.0
+    tcc = w_tcc
+    tce = w_tce
+    ntc = w_ntc
+    for cc in cards:
+        k = _DH_I_KIND[cc]
+        if k == 1:
+            ce = _DH_I_EXP[cc]
+            val += _dh_i_tc_marg(w_sc, ntc, tcc, tce, ce, mult_exp, mult_get)
+            if tcc == 0 or ce > tce:
+                tce = ce
+            tcc += 1
+        elif k == 2 or k == 4:
+            val += (_DH_I_UNIT_VAL[cc] * v_scale) * m
+            ntc += 1
+        elif k == 8:
+            hv = (_DH_I_UNIT_VAL[cc] * v_scale) * m
+            val += (-hv * 0.35) if (ws == moon_t and w_h >= moon_feed_h) else hv
+            ntc += 1
+    return val
+
+
+def _dh_i_rollout_pick(
+    hand: List[int],
+    lead: List[int],
+    tcodes: List[List[int]],
+    seat: int,
+    leader: int,
+    first_r: bool,
+    qs_unseen_other: bool,
+    a_sc: List[float],
+    a_ntc: List[int],
+    a_tcc: List[int],
+    a_tce: List[int],
+    a_h: List[int],
+    voids: List[int],
+    moon_t: int,
+    v_scale: float,
+    mult_exp: float,
+    mult_get: float,
+    moon_try_h: int,
+    moon_try_got: int,
+    moon_feed_h: int,
+) -> List[int]:
+    has_qs = False
+    h_cnt = 0
+    has_d_ctrl = False
+    for cc in hand:
+        k = _DH_I_KIND[cc]
+        if k == 4:
+            has_qs = True
+        elif _DH_I_SUIT[cc] == 3:
+            h_cnt += 1
+        elif _DH_I_SUIT[cc] == 1 and _DH_I_RANK[cc] >= 13:
+            has_d_ctrl = True
+
+    if not lead:
+        my_sc = a_sc[seat]
+        trying_moon = h_cnt >= moon_try_h and a_h[seat] >= moon_try_got
+        all_v_mask = voids[(seat + 1) & 3] & voids[(seat + 2) & 3] & voids[(seat + 3) & 3]
+        best_c = hand[0]
+        best_key = (1e18, 99)
+        for cc in hand:
+            k = _DH_I_KIND[cc]
+            su = _DH_I_SUIT[cc]
+            r = _DH_I_RANK[cc]
+            if k == 4:
+                cost = 140.0
+            elif k == 1:
+                cost = 115.0 if my_sc <= 0 else 80.0
+            elif qs_unseen_other and su == 2 and r >= 13:
+                cost = 100.0
+            elif k == 2 and not has_d_ctrl:
+                cost = 90.0
+            elif k == 8 and not trying_moon:
+                cost = (75.0 if r >= 11 else 45.0) + r
+            elif k == 16 and not trying_moon:
+                cost = 25.0 + r
+            elif my_sc > -100 and not trying_moon and (all_v_mask & (1 << su)):
+                cost = 40.0 + r * 0.2
+            else:
+                cost = r * 0.5
+            ck = (cost, r)
+            if ck < best_key:
+                best_key = ck
+                best_c = cc
+        return [best_c]
+
+    ls = _DH_I_SUIT[lead[0]]
+    same = [cc for cc in hand if _DH_I_SUIT[cc] == ls]
+    if len(lead) == 1:
+        if not same:
+            pool = ([cc for cc in hand if not _DH_I_R1_BAN[cc]] or hand) if first_r else hand
+            if len(pool) == 1:
+                return [pool[0]]
+            cw = _dh_i_winner(tcodes, leader)
+            best_c = pool[0]
+            best_s = -1e18
+            for cc in pool:
+                sc = _dh_i_discard_sc(cc, cw, a_sc, a_ntc, a_tcc, a_tce, a_h, moon_t, has_qs, v_scale, mult_exp, mult_get, moon_feed_h)
+                if sc > best_s:
+                    best_s = sc
+                    best_c = cc
+            return [best_c]
+        if len(same) == 1:
+            return [same[0]]
+        behind = 3 - len(tcodes)
+        qs_in = False
+        tcards: List[int] = []
+        for cs in tcodes:
+            for tc in cs:
+                tcards.append(tc)
+                if _DH_I_KIND[tc] == 4:
+                    qs_in = True
+        has_safe_s = ls == 2 and any(_DH_I_RANK[x] < 12 for x in same)
+        cw = _dh_i_winner(tcodes, leader)
+        br = _DH_I_RANK[tcodes[0][0]]
+        for i in range(1, len(tcodes)):
+            tc = tcodes[i][0]
+            if _DH_I_SUIT[tc] == ls and _DH_I_RANK[tc] > br:
+                br = _DH_I_RANK[tc]
+        best_c = same[0]
+        best_s = -1e18
+        for cc in same:
+            r = _DH_I_RANK[cc]
+            if r > br:
+                tcards.append(cc)
+                marg = _dh_i_trick_ev(tcards, a_sc[seat], a_ntc[seat], a_tcc[seat], a_tce[seat], a_h[seat], moon_t, seat, v_scale, mult_exp, mult_get, moon_feed_h)
+                tcards.pop()
+                pen = (-110.0 * (1.0 + 0.25 * behind)) if (ls == 2 and r >= 13 and behind > 0 and qs_unseen_other and not qs_in and has_safe_s) else 0.0
+                sc = (marg + 35.0 if marg > 0 else marg - 42.0 + r * 0.2) + pen
+            else:
+                sc = _dh_i_discard_sc(cc, cw, a_sc, a_ntc, a_tcc, a_tce, a_h, moon_t, has_qs, v_scale, mult_exp, mult_get, moon_feed_h)
+            if sc > best_s:
+                best_s = sc
+                best_c = cc
+        return [best_c]
+
+    cw = _dh_i_winner(tcodes, leader)
+    if len(same) < 2:
+        pool = [cc for cc in hand if _DH_I_SUIT[cc] != ls and (not first_r or not _DH_I_R1_BAN[cc])]
+        pool.sort(key=lambda cc: _dh_i_discard_sc(cc, cw, a_sc, a_ntc, a_tcc, a_tce, a_h, moon_t, has_qs, v_scale, mult_exp, mult_get, moon_feed_h), reverse=True)
+        chosen = list(same)
+        for cc in pool:
+            if len(chosen) >= 2:
+                break
+            chosen.append(cc)
+        if len(chosen) < 2:
+            rem_hand = list(hand)
+            for c_ch in chosen:
+                rem_hand.remove(c_ch)
+            for cc in rem_hand:
+                chosen.append(cc)
+                if len(chosen) >= 2:
+                    break
+        return chosen
+
+    by_ai: Dict[int, List[int]] = {}
+    for cc in same:
+        by_ai.setdefault(cc // 3, []).append(cc)
+    pairs = sorted([g[:2] for g in by_ai.values() if len(g) >= 2], key=lambda pr: _DH_I_RANK[pr[0]])
+    cands: List[List[int]] = []
+    if pairs:
+        cands.append(pairs[0])
+        if len(pairs) > 1:
+            cands.append(pairs[-1])
+    else:
+        ss = sorted(same, key=lambda cc: _DH_I_RANK[cc])
+        cands.append(ss[:2])
+        if len(ss) > 2:
+            cands.append(ss[-2:])
+
+    tcards = [tc for cs in tcodes for tc in cs]
+    best_p = cands[0]
+    best_s = -1e18
+    for pl in cands:
+        tcodes.append(pl)
+        ws = _dh_i_winner(tcodes, leader)
+        tcodes.pop()
+        if ws == seat:
+            marg = _dh_i_trick_ev(tcards + pl, a_sc[seat], a_ntc[seat], a_tcc[seat], a_tce[seat], a_h[seat], moon_t, seat, v_scale, mult_exp, mult_get, moon_feed_h)
+            sc = marg + 30.0 if marg > 0 else marg - 40.0
+        else:
+            sc = (
+                _dh_i_discard_sc(pl[0], cw, a_sc, a_ntc, a_tcc, a_tce, a_h, moon_t, has_qs, v_scale, mult_exp, mult_get, moon_feed_h)
+                + _dh_i_discard_sc(pl[1], cw, a_sc, a_ntc, a_tcc, a_tce, a_h, moon_t, has_qs, v_scale, mult_exp, mult_get, moon_feed_h)
+            )
+        if sc > best_s:
+            best_s = sc
+            best_p = pl
+    return best_p
+
+
+def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_horizon: int = 12) -> List[int]:
+    """Risk-aware determinized evaluation for DoubleHearts using compact int rollouts."""
     plays = _dh_distinct_legal_plays(room, seat)
     if len(plays) == 1:
         return [c.card_id for c in plays[0]]
-
-    # Exact fast-path on first lead
     if not room.lead_cards and room.first_round:
         return [c.card_id for c in plays[0]]
 
     worlds = _dh_sample_worlds(room, seat, num_worlds=num_worlds)
     cfg: GameConfig = room.config
     base_score = cfg.base_score
-    total_hearts_in_deck = 13 * cfg.num_decks
+    v_scale = base_score / 10.0
+    mult_exp = cfg.mult_exp
+    mult_get = cfg.mult_get
+    total_hearts = 13 * cfg.num_decks
+    total_scored = 16 * cfg.num_decks
     moon_opp_thresh = 7 if cfg.num_decks == 2 else 4
-    base_voids = [set(v) for v in _dh_current_voids(room)]
+    moon_try_h = 11 if cfg.num_decks == 2 else 6
+    moon_try_got = 6 if cfg.num_decks == 2 else 3
+    moon_feed_h = 10 if cfg.num_decks == 2 else 5
 
-    # Precompute O(1) per-seat asset summaries for fast accurate rollout scoring
-    init_non_tc = [0, 0, 0, 0]
-    init_tc_cnt = [0, 0, 0, 0]
-    init_tc_exp = [0, 0, 0, 0]
-    init_hearts = [0, 0, 0, 0]
-    init_base_sum = [0.0, 0.0, 0.0, 0.0]
+    # Convert current state & worlds into compact int arrays
+    base_voids_i = [0, 0, 0, 0]
+    for i, vs in enumerate(_dh_current_voids(room)):
+        m = 0
+        for s_ch in vs:
+            m |= 1 << _DH_SUIT_INT[s_ch]
+        base_voids_i[i] = m
+
+    init_ntc = [0, 0, 0, 0]
+    init_tcc = [0, 0, 0, 0]
+    init_tce = [0, 0, 0, 0]
+    init_hrs = [0, 0, 0, 0]
+    init_hsum = [0.0, 0.0, 0.0, 0.0]
+    init_osum = [0.0, 0.0, 0.0, 0.0]
+    init_psum = [0.0, 0.0, 0.0, 0.0]
+    init_etcs = [0.0, 0.0, 0.0, 0.0]
     base_scores = [0.0, 0.0, 0.0, 0.0]
     for i in range(4):
         s_assets = room.seats[i].assets
         for c in s_assets:
-            if c.is_transformer:
-                init_tc_cnt[i] += 1
-                if c.exposed > init_tc_exp[i]:
-                    init_tc_exp[i] = c.exposed
-            else:
-                init_non_tc[i] += 1
-                if c.is_heart:
-                    init_hearts[i] += 1
-                init_base_sum[i] += float(c.value(base_score))
+            cc = _dh_card_code(c)
+            k = _DH_I_KIND[cc]
+            if k == 1:
+                init_tcc[i] += 1
+                ce = _DH_I_EXP[cc]
+                if ce > init_tce[i]:
+                    init_tce[i] = ce
+                init_etcs[i] += _DH_I_UNIT_VAL[cc] * v_scale
+            elif k == 8:
+                init_ntc[i] += 1
+                init_hrs[i] += 1
+                init_hsum[i] += _DH_I_UNIT_VAL[cc] * v_scale
+            elif k == 16:
+                init_ntc[i] += 1
+                init_hrs[i] += 1
+            elif k == 2:
+                init_ntc[i] += 1
+                init_osum[i] += _DH_I_UNIT_VAL[cc] * v_scale
+            elif k == 4:
+                init_ntc[i] += 1
+                vv = _DH_I_UNIT_VAL[cc] * v_scale
+                init_osum[i] += vv
+                init_psum[i] += vv
         base_scores[i] = float(compute_asset_score(s_assets, cfg))
 
-    def _fast_scores(non_tc: List[int], tc_cnt: List[int], tc_exp: List[int], hearts: List[int], bsum: List[float]) -> List[float]:
-        out = [0.0, 0.0, 0.0, 0.0]
-        for i in range(4):
-            if non_tc[i] <= 0:
-                out[i] = 0.0  # TC alone is pure multiplier risk mid-frame
-                continue
-            mult = (1.0 + tc_exp[i] * cfg.mult_exp + tc_cnt[i] * cfg.mult_get) if tc_cnt[i] > 0 else 1.0
-            bs = bsum[i]
-            if hearts[i] == total_hearts_in_deck:
-                # Approximate moon flip: base hearts sum becomes positive (+200/400/800 * decks)
-                bs = -bs
-            out[i] = bs * mult
-        return out
-
-    def _award_trick(
-        w_seat: int,
-        trick_cards: Sequence[Tuple[int, List[Card]]],
-        non_tc: List[int],
-        tc_cnt: List[int],
-        tc_exp: List[int],
-        hearts: List[int],
-        bsum: List[float],
-    ) -> None:
-        for _, cs in trick_cards:
-            for c in cs:
-                if c.is_transformer:
-                    tc_cnt[w_seat] += 1
-                    if c.exposed > tc_exp[w_seat]:
-                        tc_exp[w_seat] = c.exposed
-                elif c.is_scored:
-                    non_tc[w_seat] += 1
-                    if c.is_heart:
-                        hearts[w_seat] += 1
-                    bsum[w_seat] += float(c.value(base_score))
+    worlds_i = [[[_dh_card_code(c) for c in w[i]] for i in range(4)] for w in worlds]
+    cur_trick_i = [[_dh_card_code(c) for c in cs] for _, cs in room.current_trick]
+    lead_i = [_dh_card_code(c) for c in room.lead_cards]
+    plays_i = [[_dh_card_code(c) for c in act] for act in plays]
+    my_hand = room.seats[seat].hand
 
     def _find_moon_threat(hearts: Sequence[int]) -> int:
         best_s = -1
         best_h = 0
         for i in range(4):
-            if i == seat:
-                continue
-            if hearts[i] > best_h:
+            if i != seat and hearts[i] > best_h:
                 best_h = hearts[i]
                 best_s = i
         return best_s if best_h >= moon_opp_thresh else -1
 
-    # Detect opponent moon threat from public assets
-    moon_opp = _find_moon_threat(init_hearts)
+    moon_opp = _find_moon_threat(init_hrs)
     block_moon = moon_opp >= 0
 
-    def _other_has_pig(hands_map: Dict[int, List[Card]], actor: int) -> bool:
-        return any(c.is_pig for s_i, hs in hands_map.items() if s_i != actor for c in hs)
-
-    def _exact_score_from_state(non_tc: List[int], tc_cnt: List[int], tc_exp: List[int], hearts: List[int], bsum: List[float], orig_assets: List[List[Card]], added: List[List[Card]]) -> List[float]:
-        out = [0.0, 0.0, 0.0, 0.0]
-        for i in range(4):
-            if not added[i]:
-                out[i] = base_scores[i]
-            else:
-                out[i] = float(compute_asset_score(orig_assets[i] + added[i], cfg))
-        return out
-
-    orig_assets = [room.seats[i].assets for i in range(4)]
-
-    def eval_action(action: List[Card], world: Dict[int, List[Card]]) -> float:
-        hands = {i: list(world[i]) for i in range(4)}
-        added: List[List[Card]] = [[], [], [], []]
-        non_tc = list(init_non_tc)
-        tc_cnt = list(init_tc_cnt)
-        tc_exp = list(init_tc_exp)
-        hearts = list(init_hearts)
-        bsum = list(init_base_sum)
-        voids = [set(v) for v in base_voids]
-        trick = [(s, list(cs)) for s, cs in room.current_trick]
-        leader = room.leader
-        first_r = room.first_round
-        lead = list(room.lead_cards)
-
-        # Apply candidate action for `seat`
-        act_ids = {c.card_id for c in action}
-        hands[seat] = [c for c in hands[seat] if c.card_id not in act_ids]
-        if not lead:
-            lead = list(action)
-        else:
-            ls0 = lead[0].suit
-            if any(c.suit != ls0 for c in action):
-                voids[seat].add(ls0)
-        trick.append((seat, list(action)))
-
-        # Finish current trick
-        cur = (seat + 1) % 4
-        while len(trick) < 4:
-            a_sc = _fast_scores(non_tc, tc_cnt, tc_exp, hearts, bsum)
-            mt = _find_moon_threat(hearts)
-            p = _dh_rollout_pick(
-                hands[cur], lead, trick, cur, leader, first_r, cfg, _other_has_pig(hands, cur),
-                a_sc, non_tc, tc_cnt, tc_exp, hearts, voids, mt,
-            )
-            pid = {c.card_id for c in p}
-            hands[cur] = [c for c in hands[cur] if c.card_id not in pid]
-            if any(c.suit != lead[0].suit for c in p):
-                voids[cur].add(lead[0].suit)
-            trick.append((cur, p))
-            cur = (cur + 1) % 4
-
-        winner = round_result([cs for _, cs in trick], leader)
-        added[winner].extend([c for _, cs in trick for c in cs if c.is_scored])
-        _award_trick(winner, trick, non_tc, tc_cnt, tc_exp, hearts, bsum)
-        leader = winner
-        first_r = False
-
-        # Roll out up to `max_horizon` additional tricks
-        for _ in range(max_horizon):
-            if not hands[leader]:
-                break
-            trick = []
-            lead = []
-            cur = leader
-            for _step in range(4):
-                if not hands[cur]:
-                    break
-                a_sc = _fast_scores(non_tc, tc_cnt, tc_exp, hearts, bsum)
-                mt = _find_moon_threat(hearts)
-                p = _dh_rollout_pick(
-                    hands[cur], lead, trick, cur, leader, first_r, cfg, _other_has_pig(hands, cur),
-                    a_sc, non_tc, tc_cnt, tc_exp, hearts, voids, mt,
-                )
-                pid = {c.card_id for c in p}
-                hands[cur] = [c for c in hands[cur] if c.card_id not in pid]
-                if not lead:
-                    lead = list(p)
-                elif any(c.suit != lead[0].suit for c in p):
-                    voids[cur].add(lead[0].suit)
-                trick.append((cur, p))
-                cur = (cur + 1) % 4
-            if len(trick) == 4:
-                winner = round_result([cs for _, cs in trick], leader)
-                added[winner].extend([c for _, cs in trick for c in cs if c.is_scored])
-                _award_trick(winner, trick, non_tc, tc_cnt, tc_exp, hearts, bsum)
-                leader = winner
-
-        scores = _exact_score_from_state(non_tc, tc_cnt, tc_exp, hearts, bsum, orig_assets, added)
-        my_sc = scores[seat]
-        avg_opp = sum(scores[i] for i in range(4) if i != seat) / 3.0
-        val = my_sc - 0.5 * avg_opp
-        if block_moon and moon_opp >= 0:
-            if hearts[seat] > init_hearts[seat] and init_hearts[seat] == 0:
-                val += 45.0
-        return val
-
-    # Seat-aware unseen QS counts across worlds (uses pinned exposed cards & trade memory!)
     played_seats_now = {s for s, _ in room.current_trick} | {seat}
     behind_seats = {i for i in range(4) if i not in played_seats_now}
-    avg_qs_unseen = sum(sum(1 for s in range(4) if s != seat for c in w[s] if c.is_pig) for w in worlds) / max(1, len(worlds))
-    avg_qs_behind = sum(sum(1 for s in behind_seats for c in w[s] if c.is_pig) for w in worlds) / max(1, len(worlds))
-    my_hand = room.seats[seat].hand
-    has_qs = any(c.is_pig for c in my_hand)
+    qs_unseen_sum = 0
+    qs_behind_sum = 0
+    d_pair_hits = 0
+    for wi in worlds_i:
+        hit_d = False
+        for s_i in range(4):
+            if s_i == seat:
+                continue
+            qd = kd = ad = 0
+            for cc in wi[s_i]:
+                ai = cc // 3
+                if ai == 36:  # QS
+                    qs_unseen_sum += 1
+                    if s_i in behind_seats:
+                        qs_behind_sum += 1
+                elif ai == 23:  # QD
+                    qd += 1
+                elif ai == 24:  # KD
+                    kd += 1
+                elif ai == 25:  # AD
+                    ad += 1
+            if qd >= 2 or kd >= 2 or ad >= 2:
+                hit_d = True
+        if hit_d:
+            d_pair_hits += 1
+    nw = max(1, len(worlds_i))
+    avg_qs_unseen = qs_unseen_sum / nw
+    avg_qs_behind = qs_behind_sum / nw
+    p_opp_higher_d_pair = d_pair_hits / nw
+
     has_non_s_safe = any(c.suit != "S" and not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in my_hand)
     has_other_safe_lead = any(not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in my_hand)
+    has_non_jd_lead = any(not c.is_sheep and not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in my_hand)
     my_cur_sc = base_scores[seat]
     seats_behind = len(behind_seats)
     has_qs_in_trick = any(c.is_pig for _, cs in room.current_trick for c in cs)
     has_safe_spade = any(c.suit == "S" and c.rank_value < 12 for c in my_hand)
 
     def bonus_fn(action: List[Card]) -> float:
+        if (
+            not room.lead_cards
+            and len(action) == 2
+            and action[0].is_sheep
+            and action[1].is_sheep
+            and p_opp_higher_d_pair > 0.0
+            and has_non_jd_lead
+        ):
+            jd_pair_val = 2.0 * abs(action[0].value(base_score))
+            return -p_opp_higher_d_pair * 0.75 * jd_pair_val
         if len(action) != 1:
             return 0.0
         c = action[0]
@@ -1018,7 +1352,18 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 32, max_hori
             if avg_qs_unseen > 0.0 and c.suit == "S" and c.rank_value >= 13 and has_non_s_safe:
                 return -70.0 * avg_qs_unseen
             return 0.0
-        # Following a single card: never volunteer AS/KS before unseen QS holders if safe spades exist!
+        if len(room.lead_cards) == 1:
+            ls = room.lead_cards[0].suit
+            is_void = not any(hc.suit == ls for hc in my_hand)
+            if is_void and not c.is_pig and not c.is_sheep and not c.is_transformer and not c.is_negative_heart:
+                return c.rank_value * 2.5
+            if not is_void and c.suit == ls and not c.is_sheep and not c.is_transformer:
+                max_on_table = max(
+                    (tc.rank_value for _, tcs in room.current_trick for tc in tcs if tc.suit == ls),
+                    default=room.lead_cards[0].rank_value,
+                )
+                if c.rank_value <= max_on_table:
+                    return c.rank_value * 2.5
         if (
             len(room.lead_cards) == 1
             and room.lead_cards[0].suit == "S"
@@ -1033,30 +1378,204 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 32, max_hori
                 return -75.0 * avg_qs_behind * (1.0 + 0.25 * seats_behind)
         return 0.0
 
-    # Uniform mean EV - mild downside tail penalty (eliminates single-world linear-t recency hijack!)
     best_action = plays[0]
     best_score = -1e18
-    for act in plays:
-        vals = [eval_action(act, w) for w in worlds]
+    for act, act_i in zip(plays, plays_i):
+        bon = bonus_fn(act)
+        vals: List[float] = []
+        for wi in worlds_i:
+            hands = [list(wi[0]), list(wi[1]), list(wi[2]), list(wi[3])]
+            ntc = list(init_ntc)
+            tcc = list(init_tcc)
+            tce = list(init_tce)
+            hrs = list(init_hrs)
+            hsum = list(init_hsum)
+            osum = list(init_osum)
+            psum = list(init_psum)
+            etcs = list(init_etcs)
+            vs = list(base_voids_i)
+            tcodes = [list(cs) for cs in cur_trick_i]
+            ldr = room.leader
+            fr = room.first_round
+            ld = list(lead_i)
+
+            qs_tot = [0, 0, 0, 0]
+            for si in range(4):
+                qc = 0
+                for cc in hands[si]:
+                    if _DH_I_KIND[cc] == 4:
+                        qc += 1
+                qs_tot[si] = qc
+
+            h_actor = hands[seat]
+            for cc in act_i:
+                h_actor.remove(cc)
+                if _DH_I_KIND[cc] == 4:
+                    qs_tot[seat] -= 1
+            if not ld:
+                ld = list(act_i)
+            else:
+                ls_a = _DH_I_SUIT[ld[0]]
+                for cc in act_i:
+                    if _DH_I_SUIT[cc] != ls_a:
+                        vs[seat] |= 1 << ls_a
+                        break
+            tcodes.append(act_i)
+
+            cur = (seat + 1) & 3
+            while len(tcodes) < 4:
+                asc = [
+                    0.0 if ntc[i] == 0 else (
+                        (-hsum[i] if hrs[i] == total_hearts else hsum[i]) + osum[i]
+                    ) * ((1.0 + tce[i] * mult_exp + tcc[i] * mult_get) if tcc[i] > 0 else 1.0)
+                    for i in range(4)
+                ]
+                mt = _find_moon_threat(hrs)
+                q_other = (qs_tot[0] + qs_tot[1] + qs_tot[2] + qs_tot[3] - qs_tot[cur]) > 0
+                pk = _dh_i_rollout_pick(
+                    hands[cur], ld, tcodes, cur, ldr, fr, q_other, asc, ntc, tcc, tce, hrs, vs, mt,
+                    v_scale, mult_exp, mult_get, moon_try_h, moon_try_got, moon_feed_h,
+                )
+                h_cur = hands[cur]
+                ls_a = _DH_I_SUIT[ld[0]]
+                for cc in pk:
+                    h_cur.remove(cc)
+                    if _DH_I_KIND[cc] == 4:
+                        qs_tot[cur] -= 1
+                    if _DH_I_SUIT[cc] != ls_a:
+                        vs[cur] |= 1 << ls_a
+                tcodes.append(pk)
+                cur = (cur + 1) & 3
+
+            ww = _dh_i_winner(tcodes, ldr)
+            for cs in tcodes:
+                for cc in cs:
+                    k = _DH_I_KIND[cc]
+                    if k == 1:
+                        tcc[ww] += 1
+                        ce = _DH_I_EXP[cc]
+                        if ce > tce[ww]:
+                            tce[ww] = ce
+                        etcs[ww] += _DH_I_UNIT_VAL[cc] * v_scale
+                    elif k == 8:
+                        ntc[ww] += 1
+                        hrs[ww] += 1
+                        hsum[ww] += _DH_I_UNIT_VAL[cc] * v_scale
+                    elif k == 16:
+                        ntc[ww] += 1
+                        hrs[ww] += 1
+                    elif k == 2:
+                        ntc[ww] += 1
+                        osum[ww] += _DH_I_UNIT_VAL[cc] * v_scale
+                    elif k == 4:
+                        ntc[ww] += 1
+                        vv = _DH_I_UNIT_VAL[cc] * v_scale
+                        osum[ww] += vv
+                        psum[ww] += vv
+            ldr = ww
+            fr = False
+
+            for _ in range(max_horizon):
+                if not hands[ldr]:
+                    break
+                tcodes = []
+                ld = []
+                cur = ldr
+                for _step in range(4):
+                    if not hands[cur]:
+                        break
+                    asc = [
+                        0.0 if ntc[i] == 0 else (
+                            (-hsum[i] if hrs[i] == total_hearts else hsum[i]) + osum[i]
+                        ) * ((1.0 + tce[i] * mult_exp + tcc[i] * mult_get) if tcc[i] > 0 else 1.0)
+                        for i in range(4)
+                    ]
+                    mt = _find_moon_threat(hrs)
+                    q_other = (qs_tot[0] + qs_tot[1] + qs_tot[2] + qs_tot[3] - qs_tot[cur]) > 0
+                    pk = _dh_i_rollout_pick(
+                        hands[cur], ld, tcodes, cur, ldr, fr, q_other, asc, ntc, tcc, tce, hrs, vs, mt,
+                        v_scale, mult_exp, mult_get, moon_try_h, moon_try_got, moon_feed_h,
+                    )
+                    h_cur = hands[cur]
+                    for cc in pk:
+                        h_cur.remove(cc)
+                        if _DH_I_KIND[cc] == 4:
+                            qs_tot[cur] -= 1
+                    if not ld:
+                        ld = list(pk)
+                    else:
+                        ls_a = _DH_I_SUIT[ld[0]]
+                        for cc in pk:
+                            if _DH_I_SUIT[cc] != ls_a:
+                                vs[cur] |= 1 << ls_a
+                    tcodes.append(pk)
+                    cur = (cur + 1) & 3
+                if len(tcodes) == 4:
+                    ww = _dh_i_winner(tcodes, ldr)
+                    for cs in tcodes:
+                        for cc in cs:
+                            k = _DH_I_KIND[cc]
+                            if k == 1:
+                                tcc[ww] += 1
+                                ce = _DH_I_EXP[cc]
+                                if ce > tce[ww]:
+                                    tce[ww] = ce
+                                etcs[ww] += _DH_I_UNIT_VAL[cc] * v_scale
+                            elif k == 8:
+                                ntc[ww] += 1
+                                hrs[ww] += 1
+                                hsum[ww] += _DH_I_UNIT_VAL[cc] * v_scale
+                            elif k == 16:
+                                ntc[ww] += 1
+                                hrs[ww] += 1
+                            elif k == 2:
+                                ntc[ww] += 1
+                                osum[ww] += _DH_I_UNIT_VAL[cc] * v_scale
+                            elif k == 4:
+                                ntc[ww] += 1
+                                vv = _DH_I_UNIT_VAL[cc] * v_scale
+                                osum[ww] += vv
+                                psum[ww] += vv
+                    ldr = ww
+
+            scs = [0.0, 0.0, 0.0, 0.0]
+            for i in range(4):
+                if ntc[i] == 0:
+                    scs[i] = etcs[i]
+                else:
+                    hs = -hsum[i] if hrs[i] == total_hearts else hsum[i]
+                    os_ = osum[i] - 2.0 * psum[i] if (hrs[i] == total_hearts and ntc[i] + tcc[i] == total_scored) else osum[i]
+                    mult = (1.0 + tce[i] * mult_exp + tcc[i] * mult_get) if tcc[i] > 0 else 1.0
+                    scs[i] = (hs + os_) * mult
+            val = scs[seat] - (scs[0] + scs[1] + scs[2] + scs[3] - scs[seat]) / 6.0
+            if block_moon and hrs[seat] > init_hrs[seat] and init_hrs[seat] == 0:
+                val += 45.0
+            vals.append(val)
+
         vals.sort()
-        mean_v = sum(vals) / len(vals)
-        tail_n = max(1, len(vals) // 5)
+        mean_v = sum(vals) / nw
+        tail_n = max(1, nw // 5)
         cvar_low = sum(vals[:tail_n]) / tail_n
-        score = 0.85 * mean_v + 0.15 * cvar_low + bonus_fn(act)
+        score = 0.85 * mean_v + 0.15 * cvar_low + bon
         if score > best_score:
             best_score = score
             best_action = act
     return [c.card_id for c in best_action]
 
 
-# Keep the original player available for comparisons and quick rollback.
-SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v2").strip().lower()
+# Keep Shengji AIs coexisting (v1, v2, v5, v6); default to v6 (shengji_ai_v6).
+# Set SHENGJI_BOT_VERSION=v1, v2, or v5 to switch to earlier implementations.
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v6").strip().lower()
 if SHENGJI_BOT_VERSION == "v2":
     import shengji_bot as _sj
+elif SHENGJI_BOT_VERSION == "v6":
+    import shengji_ai_v6 as _sj
+elif SHENGJI_BOT_VERSION == "v5":
+    import shengji_ai_v5 as _sj
 elif SHENGJI_BOT_VERSION == "v1":
     import shengji_ai as _sj
 else:
-    raise ValueError("SHENGJI_BOT_VERSION must be v1 or v2")
+    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, or v6")
 
 ai_sj_call = _sj.ai_sj_call
 ai_sj_bury = _sj.ai_sj_bury

@@ -295,7 +295,15 @@ def decode_partner_signals(room: ShengjiRoom, seat: int) -> Dict[str, float]:
             ra = p_resp["cards"][0]
             if ra not in (SMALL_JOKER, BIG_JOKER):
                 rs = effective_suit(SCard(0, ra), ts, tr)
-                if rs != ls and rs != "TRUMP" and ra[0] in SIGNAL_HAS_A and played_aces[rs] < room.config.num_decks:
+                w_seat = trk.get("winner")
+                friendly_win = (w_seat is not None and team_of(w_seat) == team_of(seat))
+                if (
+                    friendly_win
+                    and rs != ls
+                    and rs != "TRUMP"
+                    and ra[0] in SIGNAL_HAS_A
+                    and played_aces[rs] < room.config.num_decks
+                ):
                     if signals.get(rs, 0.0) >= 0.0:
                         signals[rs] = max(signals.get(rs, 0.0), 0.60)
 
@@ -572,18 +580,28 @@ def _sj_sample_worlds(room: ShengjiRoom, my_seat: int, num_worlds: int = 16) -> 
 # =====================================================================
 
 def _sj_suit_eval(hand: Sequence[SCard], suit: str, tr_rank: str) -> float:
-    cards = [c for c in hand if c.suit == suit or c.is_joker or c.rank == tr_rank]
-    suit_only = [c for c in hand if not c.is_joker and c.suit == suit]
+    # Ordinary cards of `suit` (excluding jokers and off-suit level cards) measure real trump length!
+    suit_only = [c for c in hand if not c.is_joker and c.suit == suit and c.rank != tr_rank]
+    same_lvl = sum(1 for c in hand if not c.is_joker and c.suit == suit and c.rank == tr_rank)
     by_a: Dict[str, int] = {}
     for c in suit_only:
         by_a[c.alias] = by_a.get(c.alias, 0) + 1
     pairs = sum(cnt // 2 for cnt in by_a.values())
     bjs = sum(1 for c in hand if c.alias == BIG_JOKER)
     sjs = sum(1 for c in hand if c.alias == SMALL_JOKER)
-    lvl = sum(1 for c in hand if not c.is_joker and c.rank == tr_rank)
+    off_lvl = sum(1 for c in hand if not c.is_joker and c.rank == tr_rank and c.suit != suit)
     aces = sum(1 for c in suit_only if c.rank == "A")
     pts = sum(c.points for c in suit_only)
-    return len(cards) * 1.15 + pairs * 2.0 + bjs * 2.8 + sjs * 2.1 + lvl * 1.3 + aces * 0.9 + pts * 0.04
+    return (
+        len(suit_only) * 1.45
+        + same_lvl * 1.35
+        + pairs * 2.1
+        + aces * 1.0
+        + pts * 0.04
+        + bjs * 0.6
+        + sjs * 0.4
+        + off_lvl * 0.35
+    )
 
 
 def ai_sj_call(room: ShengjiRoom, seat: int) -> List[int]:
@@ -646,18 +664,28 @@ def ai_sj_call(room: ShengjiRoom, seat: int) -> List[int]:
                     score = ev + (3.0 if len(chosen) == 2 else 0.8)
                     min_score = 3.2 if decks == 2 else 2.2
                 else:
-                    min_cnt = (3 if len(chosen) == 1 else 2) if is_dealing else (3 if decks == 2 and len(chosen) == 1 else 2 if decks == 2 else 1)
+                    ord_cnt = sum(1 for c in hand if not c.is_joker and c.suit == suit and c.rank != tr)
+                    min_cnt = (3 if len(chosen) == 1 else 4) if is_dealing else (3 if decks == 2 and len(chosen) == 1 else 4 if decks == 2 else 1)
                     if suit_cnt < min_cnt and (cur_seat is None or cur_seat != seat):
                         continue
+                    if decks == 2 and not is_game1_grab and ord_cnt < 2 and (cur_seat is None or cur_seat != seat):
+                        continue
                     if is_dealing and len(chosen) == 1 and suit_cnt < (4 if decks == 2 else 3):
+                        continue
+                    if is_dealing and decks == 2 and room.dealer == partner and ord_cnt < 3 and cur_seat != seat:
                         continue
                     score = ev + (2.5 if len(chosen) == 2 else 0.0)
 
                     if cur_seat == seat:
                         score += 3.2
                     elif cur_seat == partner:
-                        if not (len(chosen) == 2 and cur_str == 1 and suit_cnt >= 5):
-                            continue
+                        # Protect partner's established suit unless reinforcing same suit or vastly stronger
+                        if suit == cur_suit and len(chosen) == 2 and cur_str == 1:
+                            score += 2.0
+                        else:
+                            cur_ord = sum(1 for c in hand if not c.is_joker and c.suit == cur_suit and c.rank != tr) if cur_suit else 0
+                            if not (len(chosen) == 2 and cur_str == 1 and ord_cnt >= max(4, cur_ord + 2)):
+                                continue
                     elif cur_seat is not None:
                         score += 2.2
 
@@ -720,10 +748,26 @@ def _score_kitty_bury(hand: Sequence[SCard], buried: Sequence[SCard], ts: Option
         elif len(s_cards) == 1 and s_cards[0].rank != "A":
             score += 10.0  # nearly void (1-trick void!)
 
-    # Reward preserved pairs & tractors in kept hand
+    # Reward preserved pairs, tractors, and controlled long side suits (AI-20)
     for es, grp in kept_suits.items():
         if es == "TRUMP":
             continue
+        a_cnt = sum(1 for c in grp if c.rank == "A")
+        has_a = a_cnt > 0
+        has_k = any(c.rank == "K" for c in grp)
+        n_g = len(grp)
+        if has_a:
+            score += (1.2 * a_cnt + 0.4) * n_g
+        elif has_k:
+            score += 0.6 * n_g
+        elif n_g >= 5:
+            score += 0.25 * n_g
+        if n_g == 1 and grp[0].points > 0:
+            score -= grp[0].points * 0.7
+        elif n_g == 2:
+            pts_g = sum(c.points for c in grp)
+            if pts_g >= 10 and not has_a and grp[0].alias != grp[1].alias:
+                score -= pts_g * 0.35
         comps = decompose_same_suit(grp, ts, tr)
         for comp in comps:
             if comp.kind == "tractor":
@@ -865,21 +909,32 @@ def _sj_lead_candidates(room: ShengjiRoom, seat: int) -> List[List[SCard]]:
         )
 
         # 1. Guaranteed iron throw (铁甩) — never throw a side suit an opponent can ruff!
+        #    AI-09: on trump throws with jokers, never bundle a non-joker card with an unseen equal copy.
         if len(comps) >= 2 and not opp_void_ruff:
             unbeaten: List[Component] = []
             for comp in comps:
                 b, _ = check_throw_beaten_details(seat, [comp], es, opp_sim, ts, tr)
                 if b is None:
                     unbeaten.append(comp)
+            if es == "TRUMP" and any(any(c.is_joker for c in comp.cards) for comp in unbeaten):
+                unbeaten = [
+                    comp for comp in unbeaten
+                    if all(c.is_joker or unseen_counts.get(c.alias, 0) == 0 for c in comp.cards)
+                ]
             if len(unbeaten) >= 2:
                 add_to(bucket, [c for comp in unbeaten for c in comp.cards])
-            # 2. Probabilistic throw ONLY if top component is strong AND carries no point loss risk
-            if (
-                es != "TRUMP"
-                and comps[0].top_order >= 11
-                and all(c.points == 0 for c in comps[1].cards)
-            ):
-                add_to(bucket, comps[0].cards + comps[1].cards)
+            # 2. Probabilistic throw: pair highest-order component (e.g. A) with a 0-pt companion
+            #    (e.g. tractor 3322 or pair 22). Note decompose_same_suit orders by shape length,
+            #    NOT top_order, so never assume comps[0] is the strongest component!
+            if es != "TRUMP":
+                top_comp = max(comps, key=lambda c: c.top_order)
+                if top_comp.top_order >= 11:
+                    zero_comps = [c for c in comps if c is not top_comp and all(x.points == 0 for x in c.cards)]
+                    if zero_comps:
+                        zero_comps.sort(key=lambda c: (-len(c.cards), c.top_order))
+                        add_to(bucket, top_comp.cards + zero_comps[0].cards)
+                        if len(zero_comps) > 1 and zero_comps[-1] is not zero_comps[0]:
+                            add_to(bucket, top_comp.cards + zero_comps[-1].cards)
 
         singles_only = sorted(grp, key=lambda c: rank_order_in_suit(c, ts, tr))
         if es == "TRUMP":
@@ -1008,14 +1063,41 @@ def _sj_follow_candidates_v2(room: ShengjiRoom, seat: int) -> List[List[SCard]]:
             ]
             win_ids = {c.card_id for c in win_cards}
             block_losing_pts = prune_point_gifts and bool(zero_pts)
-            # Strict overkill pruning: in 4th seat only smallest winning card is needed;
-            # on trump tricks before 4th seat, never burn SJ/BJ when a smaller trump (e.g. 7) already wins!
+            # Strict overkill pruning (AI-05) & losing high-control pruning (AI-11):
             overkill_ids: Set[int] = set()
             if opp_winning and win_cards:
                 if is_last:
                     overkill_ids = {c.card_id for c in win_cards[1:]}
                 elif ls == "TRUMP" and not win_cards[0].is_joker:
                     overkill_ids = {c.card_id for c in win_cards[1:] if c.is_joker}
+            if opp_winning:
+                alias_cnt: Dict[str, int] = {}
+                for hc in in_suit:
+                    alias_cnt[hc.alias] = alias_cnt.get(hc.alias, 0) + 1
+                cheap_losers = [
+                    hc for hc in by_ord
+                    if hc.card_id not in win_ids
+                    and hc.points == 0
+                    and alias_cnt[hc.alias] == 1
+                    and not hc.is_joker
+                    and hc.rank != "A"
+                    and hc.rank != tr
+                ]
+                if cheap_losers:
+                    win_ord = max(
+                        rank_order_in_suit(cs[0], ts, tr)
+                        for _, cs in room.current_trick
+                        if effective_suit(cs[0], ts, tr) == ls
+                    )
+                    cheapest_ord = rank_order_in_suit(cheap_losers[0], ts, tr)
+                    for hc in by_ord:
+                        if hc.card_id in win_ids or hc.points > 0:
+                            continue
+                        hc_ord = rank_order_in_suit(hc, ts, tr)
+                        if hc_ord > cheapest_ord and (
+                            hc.is_joker or hc.rank == "A" or hc.rank == tr or (hc_ord == win_ord and win_ord >= 10)
+                        ):
+                            overkill_ids.add(hc.card_id)
 
             def _allowed_single(c: SCard) -> bool:
                 if c.card_id in overkill_ids:
@@ -1051,28 +1133,61 @@ def _sj_follow_candidates_v2(room: ShengjiRoom, seat: int) -> List[List[SCard]]:
                 if len([x for x in cands if x[0].points > 0]) >= 2:
                     break
             # Fill up to 12 distinct representatives (skipping dominated losing point gifts & overkill!)
+            # AI-08: collapse redundant small losing non-point trumps (keep lowest and highest)
+            small_lose_tr: List[SCard] = []
             for c in by_ord:
                 if len(cands) >= 12:
                     break
                 if not _allowed_single(c):
                     continue
+                if (
+                    ls == "TRUMP"
+                    and c.card_id not in win_ids
+                    and c.points == 0
+                    and not c.is_joker
+                    and c.rank != tr
+                    and rank_order_in_suit(c, ts, tr) <= 8
+                ):
+                    small_lose_tr.append(c)
+                    continue
                 try_add([c])
+            if small_lose_tr:
+                try_add([small_lose_tr[0]])
+                if len(small_lose_tr) >= 2:
+                    try_add([small_lose_tr[-1]])
         else:
-            # Void in led suit: smallest winning trump (NO blind SJ/BJ overkill!), shortest non-trump 0-pt
+            # Void in led suit: smallest winning trump, plus point-bearing winning trump (AI-22!).
+            # Also allow non-last trump ruff when partner temporarily leads a non-trump point trick
+            # (e.g. partner leads KS while 2nd AS is unseen and 4th seat can still win/steal points).
             trumps = sorted([c for c in out_suit if effective_suit(c, ts, tr) == "TRUMP"], key=lambda x: rank_order_in_suit(x, ts, tr))
             non_tr = [c for c in out_suit if effective_suit(c, ts, tr) != "TRUMP"]
-            if trumps and (opp_winning or not non_tr):
+            trick_pts_now = sum(c.points for _, cs in room.current_trick for c in cs)
+            can_secure_pts_before_opp = (
+                (not opp_winning)
+                and (not is_last)
+                and ls != "TRUMP"
+                and trick_pts_now >= 5
+                and bool(trumps)
+            )
+            if trumps and (opp_winning or not non_tr or can_secure_pts_before_opp):
                 min_win_t: Optional[SCard] = None
+                win_trumps: List[SCard] = []
                 for c in trumps:
                     w = resolve_shengji_trick(list(room.current_trick) + [(seat, [c])], ts, tr)
                     if team_of(w) == my_team:
-                        min_win_t = c
-                        break
+                        win_trumps.append(c)
+                        if min_win_t is None:
+                            min_win_t = c
                 if min_win_t is not None:
                     try_add([min_win_t])
+                    # AI-22: explicitly offer highest non-joker point-bearing winning trump (e.g. KC/TC/5C)
+                    pt_win_t = [c for c in win_trumps if c.points > 0 and not c.is_joker]
+                    if pt_win_t:
+                        pt_win_t.sort(key=lambda x: (-x.points, rank_order_in_suit(x, ts, tr)))
+                        try_add([pt_win_t[0]])
                     # Before 4th seat on a point-rich trick, allow at most one mid non-joker over-ruff trump
-                    if not is_last and sum(c.points for _, cs in room.current_trick for c in cs) >= 10:
-                        mid_t = [c for c in trumps if not c.is_joker and c.card_id != min_win_t.card_id and rank_order_in_suit(c, ts, tr) > rank_order_in_suit(min_win_t, ts, tr)]
+                    if not is_last and trick_pts_now >= 10:
+                        mid_t = [c for c in win_trumps if not c.is_joker and c.card_id != min_win_t.card_id and rank_order_in_suit(c, ts, tr) > rank_order_in_suit(min_win_t, ts, tr)]
                         if mid_t:
                             try_add([mid_t[0]])
                 elif not non_tr:
@@ -1150,10 +1265,30 @@ def _sj_follow_candidates_v2(room: ShengjiRoom, seat: int) -> List[List[SCard]]:
         )
         try_add(in_suit + keep_ctrl_out[:rem])
         try_add(in_suit + void_short_out[:rem])
-        # Only offer point-feed discards when partner is winning / might ruff (or forced due to insufficient 0-pt side cards!)
+        # Only offer point-feed discards when partner is winning / might ruff (or forced)!
+        # AI-07: when 0 < len(zero_nt_out) < rem, use ALL zero-point non-trump cards FIRST!
         zero_nt_out = [c for c in out_suit if effective_suit(c, ts, tr) != "TRUMP" and c.points == 0]
-        if not (prune_point_gifts and len(zero_nt_out) >= rem):
+        if not (prune_point_gifts and zero_nt_out):
             try_add(in_suit + pt_out[:rem])
+        elif prune_point_gifts and 0 < len(zero_nt_out) < rem:
+            z_ids = {c.card_id for c in zero_nt_out}
+            rest_fill = sorted(
+                [c for c in out_suit if c.card_id not in z_ids],
+                key=lambda c: (
+                    1 if effective_suit(c, ts, tr) == "TRUMP" else 0,
+                    c.points,
+                    1 if (c.rank == "A" and not c.is_joker) else 0,
+                    1 if a_cnt[c.alias] >= 2 else 0,
+                    rank_order_in_suit(c, ts, tr),
+                ),
+            )
+            best_sluff = in_suit + zero_nt_out + rest_fill[: rem - len(zero_nt_out)]
+            max_pts_ok = sum(c.points for c in best_sluff)
+            cands = [
+                cs for cs in cands
+                if sum(c.points for c in cs) <= max_pts_ok
+            ]
+            try_add(best_sluff)
 
         # Also offer lowest non-trump 0-pt pair discard if available (e.g. clean pair sluff)
         if not in_suit and rem == 2:
@@ -1723,10 +1858,8 @@ def ai_sj_play(
                         beaten, _ = check_throw_beaten_details(cur, comps, es_str, sc_hands, ts, tr)
                         if beaten is not None:
                             b_ids = {c.card_id for c in beaten.cards}
-                            chosen_cs = [c for c in chosen_cs if c[0] in b_ids]
-                            throw_adj += (-10.0 if team_of(cur) == my_team else 10.0)
-                        else:
-                            throw_adj += (8.0 * (len(comps) - 1) if team_of(cur) == my_team else -8.0 * (len(comps) - 1))
+                            forced = [c for c in chosen_cs if c[0] in b_ids]
+                            chosen_cs = forced if forced else chosen_cs[:1]
                 lead = list(chosen_cs)
             else:
                 ls_i = lead[0][1]
@@ -1784,7 +1917,7 @@ def ai_sj_play(
                 sc_win = [SCard(c[0], c[4]) for c in last_win_cards]
                 def_score += k_pts * kitty_multiplier(sc_win, ts, tr)
 
-        reward = _sj_eval_terminal(float(def_score), threshold, step, i_am_defender) + (throw_adj / 120.0)
+        reward = _sj_eval_terminal(float(def_score), threshold, step, i_am_defender)
 
         # 3. Backpropagation
         bp: Optional[_ISNode] = node

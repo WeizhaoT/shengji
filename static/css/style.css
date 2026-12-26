@@ -97,7 +97,7 @@ body.mode-game {
 .dh-hud-btn {
   position: absolute;
   top: 12px;
-  right: 74px;
+  right: 68px;
   z-index: 1500;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(15, 23, 42, 0.72);
@@ -116,7 +116,11 @@ body.mode-game {
 .dh-timer-pill {
   position: absolute;
   top: 50px;
-  right: 74px;
+  right: 68px;
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   z-index: 1500;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(250, 204, 21, 0.65);
@@ -1076,7 +1080,7 @@ body.lang-en .legend-lbl {
 .dh-end-center-spacer {
   grid-column: 2;
   grid-row: 2;
-  width: min(500px, 50vw);
+  width: min(500px, 46%);
   background: linear-gradient(160deg, #e7e5c8, #d4d1b0);
   border: 2px solid #9ca38c;
   border-radius: 12px;
@@ -1131,7 +1135,7 @@ body.lang-en .legend-lbl {
 .dh-end-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; color: #e2e8f0; width: 100%; }
 .dh-end-dir { background: rgba(250, 204, 21, 0.2); border: 1px solid rgba(250, 204, 21, 0.55); color: #fde68a; padding: 0 5px; border-radius: 4px; font-size: 10px; }
 .dh-end-cnt { margin-left: auto; color: #94a3b8; font-family: var(--mono-font); font-size: 10px; }
-.dh-end-row { display: flex; align-items: center; justify-content: center; flex-wrap: nowrap; max-width: calc(100vw - 36px); padding-top: 2px; }
+.dh-end-row { display: flex; align-items: center; justify-content: center; flex-wrap: nowrap; max-width: calc(100% - 24px); padding-top: 2px; }
 .dh-suit-row { display: flex; align-items: center; gap: 4px; width: 100%; }
 .dh-suit-tag { flex: 0 0 18px; text-align: center; font-size: 12px; font-weight: 900; }
 .dh-suit-tag.red { color: #f87171; }

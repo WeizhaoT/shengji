@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26T11:27:19",
+  "active_champion_id": "sj_002_v6_race_ctrl",
+  "chain": [
+    {
+      "id": "sj_000_v1",
+      "generation": 0,
+      "name": "v1_shengji_ai",
+      "kind": "module",
+      "module_name": "shengji_ai",
+      "parent_id": null,
+      "snapshot_dir": "champions/sj_000_v1",
+      "files": {
+        "shengji_ai.py": "b2dc83a976999f82a1d08e3236b59a7ba722189f90bebbb21028ad4e6fdd22c0"
+      },
+      "promoted_at": "2026-12-26T00:06:57",
+      "eval_vs_parent": null,
+      "notes": "初始默认升级冠军（SO-ISMCTS v1）"
+    },
+    {
+      "id": "sj_001_v5_crn",
+      "generation": 1,
+      "name": "v5_crn_master",
+      "kind": "module",
+      "module_name": "shengji_ai_v5",
+      "parent_id": "sj_000_v1",
+      "snapshot_dir": "champions/sj_001_v5_crn",
+      "files": {
+        "shengji_ai_v5.py": "9eb2f2ab7a7a51fe062b8db810b8a3c0f41c7e5450c6029e9ffae605b87ef4c6"
+      },
+      "promoted_at": "2026-12-26T00:29:36",
+      "eval_vs_parent": {
+        "champ_mod": "shengji_ai",
+        "cand_mod": "shengji_ai_v5",
+        "deals_requested": 100,
+        "pairs_completed": 100,
+        "hands_completed": 200,
+        "seatings_per_deal": 2,
+        "seating_rule": "opposite_partners_(0,2)_vs_(1,3)",
+        "seed_base": 100,
+        "decks": 2,
+        "seconds": 0.15,
+        "iterations": null,
+        "excluded_pairs": 0,
+        "illegal": {
+          "champ": 0,
+          "cand": 0
+        },
+        "net_levels_mean": 0.3,
+        "net_levels_se": 0.0495,
+        "net_levels_t": 6.061,
+        "boot95_lo": 0.2,
+        "boot95_hi": 0.395,
+        "net_pts_mean": 10.45,
+        "net_pts_se": 1.69,
+        "net_pts_t": 6.19,
+        "pair_wins": 53,
+        "pair_losses": 11,
+        "pair_ties": 36,
+        "cand_bank_rate": 0.63,
+        "p95_ms_champ": 152.5,
+        "p95_ms_cand": 150.8,
+        "elapsed_s": 213.49
+      },
+      "notes": "CRN 共同随机数 + 逐轮淘汰 (Successive Halving) + 实时顶张跟踪 rollout + AI-07~12 全部修复；100副(200局) +0.300 级/局 (t=+6.06, 53/11/36)。"
+    },
+    {
+      "id": "sj_002_v6_race_ctrl",
+      "generation": 2,
+      "name": "v6_race_ctrl",
+      "kind": "module",
+      "module_name": "shengji_ai_v6",
+      "parent_id": "sj_001_v5_crn",
+      "snapshot_dir": "champions/sj_002_v6_race_ctrl",
+      "files": {
+        "shengji_ai_v6.py": "cbe40f3303f59bad2b72849cc001ae535014d5a86e015badab587953a6d0850c"
+      },
+      "promoted_at": "2026-12-26T11:27:19",
+      "eval_vs_parent": {
+        "pooled_pairs": 90,
+        "pooled_hands": 180,
+        "seatings_per_deal": 2,
+        "seating_rule": "opposite_partners_(0,2)_vs_(1,3)",
+        "net_levels_mean": 0.05,
+        "net_pts_mean": 2.08,
+        "pair_wins": 26,
+        "pair_losses": 17,
+        "pair_ties": 47,
+        "final4_round_robin_rank": 1,
+        "final4_round_robin_record": "3/0/0 (9 pts)",
+        "stage1_vs_v5": {
+          "pairs": 40,
+          "diff": 0.025,
+          "t": 0.317,
+          "pts": 2.06
+        },
+        "final4_vs_v5": {
+          "pairs": 50,
+          "diff": 0.07,
+          "t": 1.107,
+          "pts": 2.1
+        }
+      },
+      "notes": "用户批准晋级：四强循环赛全胜夺冠 (3/0/0, 9pts, +0.090级/+3.57分)；对v5两轮合计90副(180局) 26/17/47 (+0.050级/+2.08分)。"
+    }
+  ]
+}

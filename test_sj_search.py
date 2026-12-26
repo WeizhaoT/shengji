@@ -105,5 +105,5 @@ class SearchTests(unittest.TestCase):
         room.phase = SPhase.CALLING
         room.call_seat, room.call_strength, room.trump_suit = 1, 1, "S"
         room.seats[0].hand = [SCard(i, a) for i, a in enumerate("2C 2C BJ SJ AS KS QS 8S 6S".split())]
-        self.assertEqual(legacy.ai_sj_call(room, 0), [0, 1])
+        self.assertEqual(legacy.ai_sj_call(room, 0), [])
         self.assertEqual(bot.ai_sj_call(room, 0), [])

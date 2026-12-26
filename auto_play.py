@@ -61,7 +61,7 @@ def choose_double_hearts_play(room: DoubleHeartsRoom, seat: int) -> List[int]:
             if total > 0:
                 return (1000 + total, -max(c.rank_value for c in p))
             return (-200 + total - (0 if is_last else 20), max(c.rank_value for c in p))
-        shed = -p_val * 2 if p_val < 0 else (-40 if any(c.is_transformer for c in p) else 0)
+        shed = -p_val * 2 if p_val < 0 else (-100 if any(c.is_sheep for c in p) else (-40 if any(c.is_transformer for c in p) else 0))
         return (100 + shed, max(c.rank_value for c in p))
 
     return [c.card_id for c in max(plays, key=follow_score)]

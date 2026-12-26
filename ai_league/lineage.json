@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26T00:03:09",
+  "active_champion_id": "dh_000_v1",
+  "chain": [
+    {
+      "id": "dh_000_v1",
+      "generation": 0,
+      "name": "v1",
+      "kind": "dh_params",
+      "parent_id": null,
+      "snapshot_dir": "champions/dh_000_v1",
+      "files": {
+        "params.json": "6b767d885eb678379b28758889550b66691f5c476f4179b1dc6e06ecb2050ad6",
+        "module_snapshot.py": "4b7560622c2c55d652b6c9f12fa51ffc03aca0bc4c85a85bb3202b41c8a7f6e3"
+      },
+      "promoted_at": "2026-12-26T00:03:09",
+      "eval_vs_parent": null,
+      "notes": "初始冠军（含 AI-13~17 修复、缺门垫大牌、同花色跟最大不超牌、紧凑整数推演 num_worlds=48）；10 轮×1,000 局进化对抗保持不败。"
+    }
+  ]
+}

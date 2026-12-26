@@ -1,0 +1,15 @@
+{
+  "id": "sj_000_v1",
+  "generation": 0,
+  "name": "v1_shengji_ai",
+  "kind": "module",
+  "module_name": "shengji_ai",
+  "parent_id": null,
+  "snapshot_dir": "champions/sj_000_v1",
+  "files": {
+    "shengji_ai.py": "b2dc83a976999f82a1d08e3236b59a7ba722189f90bebbb21028ad4e6fdd22c0"
+  },
+  "promoted_at": "2026-12-26T00:06:57",
+  "eval_vs_parent": null,
+  "notes": "初始默认升级冠军（SO-ISMCTS v1）"
+}
