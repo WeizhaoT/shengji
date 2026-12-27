@@ -292,7 +292,11 @@
       redealToast: "全员过牌，重新发牌！",
       autoOn: "托管",
       autoOff: "取消托管",
+      autoOnceOff: "取消本轮",
+      autoOptOnce: "托管本轮",
+      autoOptAlways: "长期托管",
       autoBadge: "托管",
+      autoOnceBadge: "本轮托管",
       lapFmt: (n) => `+${n}圈`,
       resDefCardsTitle: "局中分牌",
       resKoudiTitle: "抠底分牌",
@@ -388,7 +392,11 @@
       redealToast: "All passed — redealing!",
       autoOn: "Auto",
       autoOff: "Cancel Auto",
+      autoOnceOff: "Cancel Once",
+      autoOptOnce: "Auto This Turn",
+      autoOptAlways: "Auto Always",
       autoBadge: "AUTO",
+      autoOnceBadge: "1×AUTO",
       lapFmt: (n) => `L${n}`,
       resDefCardsTitle: "Play Point Cards",
       resKoudiTitle: "Koudi Point Cards",
@@ -690,7 +698,7 @@
     if (st.currentTurn !== me || st.leader === me) return false;
     const meInfo = st.seats && st.seats[me];
     const leaderInfo = st.seats && st.seats[st.leader];
-    if (!meInfo || meInfo.autoPlay || !leaderInfo || leaderInfo.handCount !== 0) return false;
+    if (!meInfo || meInfo.autoPlay || meInfo.autoPlayOnce || !leaderInfo || leaderInfo.handCount !== 0) return false;
     const hand = st.myHand || [];
     const lead = st.leadCards || [];
     // For single last card, the server's 0.5s auto-play handles it to avoid duplicate-submit race.
@@ -750,7 +758,7 @@
     const me = state.yourSeat;
     if (me === null || me === undefined) return;
     const meInfo = state.seats[me];
-    if (!meInfo || meInfo.autoPlay) return;
+    if (!meInfo || meInfo.autoPlay || meInfo.autoPlayOnce) return;
     if (state.phase !== "PLAYING" || state.currentTurn !== me) return;
     if (!state.leadCards || state.leadCards.length === 0) return;
     const key = `${state.frameId}:${state.turnSeq}`;
@@ -1030,6 +1038,7 @@
       const badges = [];
       if (state.dealer === sIdx) badges.push(`<span class="p-badge dealer">${tr("dealer")}</span>`);
       if (info.autoPlay) badges.push(`<span class="p-badge auto">${tr("autoBadge")}</span>`);
+      else if (info.autoPlayOnce) badges.push(`<span class="p-badge auto-once">${tr("autoOnceBadge")}</span>`);
       if (state.phase === "READY_CHECK" || state.phase === "LOBBY") {
         if (info.ready) badges.push(`<span class="p-badge ready">${tr("readyWaiting")}</span>`);
       } else if (state.phase === "DEALING" || state.phase === "CALLING") {
@@ -1063,6 +1072,7 @@
       const badges = [];
       if (state.dealer === me) badges.push(`<span class="p-badge dealer">${tr("dealer")}</span>`);
       if (meInfo.autoPlay) badges.push(`<span class="p-badge auto">${tr("autoBadge")}</span>`);
+      else if (meInfo.autoPlayOnce) badges.push(`<span class="p-badge auto-once">${tr("autoOnceBadge")}</span>`);
       if (iAmCallerShown) badges.push(`<span class="p-badge caller">${tr("callerTag")}</span>`);
       if (state.phase === "CALLING" && meInfo.passedCall) badges.push(`<span class="p-badge pass">${tr("passedCall")}</span>`);
       const callerStrip = iAmCallerShown
@@ -1168,13 +1178,16 @@
     const tfBanner = $("throw-fail-banner");
     tfBanner.classList.add("hidden");
 
+    const winBadge = `<div class="trick-win-badge">${lang === "zh" ? "👑 最大" : "👑 Best"}</div>`;
+
     if (showLast) {
       for (const [sStr, cards] of Object.entries(state.lastTrick)) {
         const sIdx = parseInt(sStr, 10);
         const pos = slotMap[sIdx];
         if (!pos) continue;
-        const winCls = state.lastTrickWinner === sIdx ? " winner-highlight" : "";
-        $(`tslot-${pos}`).innerHTML = `<div class="trick-cards${winCls}">${cards.map((c, idx) => renderTrickCardHtml(c, idx)).join("")}</div>`;
+        const isWin = state.lastTrickWinner === sIdx && cards.length > 0;
+        const winCls = isWin ? " winner-highlight" : "";
+        $(`tslot-${pos}`).innerHTML = `<div class="trick-cards${winCls}">${cards.map((c, idx) => renderTrickCardHtml(c, idx)).join("")}${isWin ? winBadge : ""}</div>`;
       }
       $("center-status").textContent = "";
       return;
@@ -1201,7 +1214,9 @@
       for (const entry of state.currentTrick) {
         const pos = slotMap[entry.seat];
         if (!pos) continue;
-        $(`tslot-${pos}`).innerHTML = `<div class="trick-cards">${entry.cards.map((c, idx) => renderTrickCardHtml(c, idx)).join("")}</div>`;
+        const isWin = state.currentTrickWinner === entry.seat && entry.cards && entry.cards.length > 0;
+        const winCls = isWin ? " winner-highlight" : "";
+        $(`tslot-${pos}`).innerHTML = `<div class="trick-cards${winCls}">${entry.cards.map((c, idx) => renderTrickCardHtml(c, idx)).join("")}${isWin ? winBadge : ""}</div>`;
       }
       $("center-status").textContent = "";
     } else if (state.phase === "LOBBY") {
@@ -1347,9 +1362,17 @@
     $("btn-last").disabled = !(state.lastTrick && Object.keys(state.lastTrick).length > 0);
     const meInfo = state.seats[me];
     const btnAuto = $("btn-auto");
+    const autoMenu = $("auto-menu");
+    const btnAutoOnce = $("btn-auto-once");
+    const btnAutoAlways = $("btn-auto-always");
+    if (btnAutoOnce) btnAutoOnce.textContent = tr("autoOptOnce");
+    if (btnAutoAlways) btnAutoAlways.textContent = tr("autoOptAlways");
     if (btnAuto && meInfo) {
-      btnAuto.textContent = meInfo.autoPlay ? tr("autoOff") : tr("autoOn");
-      btnAuto.classList.toggle("auto-active", !!meInfo.autoPlay);
+      const aMode = meInfo.autoPlayMode || (meInfo.autoPlay ? "always" : (meInfo.autoPlayOnce ? "once" : "off"));
+      btnAuto.textContent = aMode === "always" ? tr("autoOff") : (aMode === "once" ? tr("autoOnceOff") : tr("autoOn"));
+      btnAuto.classList.toggle("auto-active", aMode === "always");
+      btnAuto.classList.toggle("auto-once-active", aMode === "once");
+      if (aMode !== "off" && autoMenu) autoMenu.classList.add("hidden");
     }
 
     if (state.phase === "LOBBY" || state.phase === "READY_CHECK") {
@@ -1521,6 +1544,23 @@
       };
     });
     layoutHandCards();
+  }
+
+  if (typeof window.attachCardDragSelect === "function") {
+    window.attachCardDragSelect({
+      container: $("hand-container"),
+      cardSelector: ".hand-card",
+      getId: (el) => parseInt(el.dataset.cid, 10),
+      isEnabled: () => (state.myHand || []).length > 0,
+      onToggle: (el, cid) => {
+        if (selectedCardIds.has(cid)) selectedCardIds.delete(cid);
+        else selectedCardIds.add(cid);
+        el.classList.toggle("selected", selectedCardIds.has(cid));
+      },
+      onFinish: (count) => {
+        if (count > 0) renderActions(state.yourSeat);
+      },
+    });
   }
 
   function renderResultModal() {
@@ -1819,7 +1859,11 @@
       if (target >= 0) {
         key = `sit-${target}`;
         fn = () => {
-          const name = testNameParam || `SJBot${target}`;
+          const used = (state.seats || []).filter(Boolean).map((s) => s.name);
+          const fallback = typeof window.pickRandomBotName === "function"
+            ? window.pickRandomBotName(lang, used, `SJBot${target}`)
+            : `SJBot${target}`;
+          const name = testNameParam || fallback;
           sendMsg({ type: "SITDOWN", seat: target, avatar: target % 20, name });
         };
       }
@@ -1950,11 +1994,81 @@
       renderTrickArea(state.yourSeat);
     }, 1500);
   };
-  $("btn-auto").onclick = () => {
+  const autoMenuWrap = $("auto-menu-wrap");
+  const autoMenuEl = $("auto-menu");
+  const btnAutoOnce = $("btn-auto-once");
+  const btnAutoAlways = $("btn-auto-always");
+  let sjAutoHoverTimer = null;
+  function clearSjAutoHoverTimer() {
+    if (sjAutoHoverTimer !== null) {
+      clearTimeout(sjAutoHoverTimer);
+      sjAutoHoverTimer = null;
+    }
+  }
+  function openSjAutoMenuIfOff() {
+    clearSjAutoHoverTimer();
+    const meInfo = state && state.yourSeat !== null ? state.seats[state.yourSeat] : null;
+    if (!meInfo || !autoMenuEl) return;
+    const aMode = meInfo.autoPlayMode || (meInfo.autoPlay ? "always" : (meInfo.autoPlayOnce ? "once" : "off"));
+    if (aMode === "off") {
+      autoMenuEl.classList.remove("hidden");
+    }
+  }
+  function scheduleCloseSjAutoMenu() {
+    clearSjAutoHoverTimer();
+    sjAutoHoverTimer = setTimeout(() => {
+      sjAutoHoverTimer = null;
+      if (autoMenuEl) autoMenuEl.classList.add("hidden");
+    }, 120);
+  }
+  if (autoMenuWrap) {
+    autoMenuWrap.addEventListener("mouseenter", openSjAutoMenuIfOff);
+    autoMenuWrap.addEventListener("mouseleave", scheduleCloseSjAutoMenu);
+  }
+  $("btn-auto").onclick = (ev) => {
+    ev.stopPropagation();
     const meInfo = state && state.yourSeat !== null ? state.seats[state.yourSeat] : null;
     if (!meInfo) return;
-    sendMsg({ type: "SET_AUTO", enabled: !meInfo.autoPlay });
+    const aMode = meInfo.autoPlayMode || (meInfo.autoPlay ? "always" : (meInfo.autoPlayOnce ? "once" : "off"));
+    if (aMode !== "off") {
+      clearSjAutoHoverTimer();
+      if (autoMenuEl) autoMenuEl.classList.add("hidden");
+      sendMsg({ type: "SET_AUTO", enabled: false, mode: "off" });
+    } else {
+      openSjAutoMenuIfOff();
+    }
   };
+  if (btnAutoOnce) {
+    btnAutoOnce.onclick = (ev) => {
+      ev.stopPropagation();
+      clearSjAutoHoverTimer();
+      if (autoMenuEl) autoMenuEl.classList.add("hidden");
+      const meInfo = state && state.yourSeat !== null ? state.seats[state.yourSeat] : null;
+      if (meInfo && meInfo.autoPlayMode === undefined) {
+        showToast(lang === "zh" ? "当前服务端版本较旧，请先重启服务端以启用「托管本轮」" : "Restart server to enable Auto This Turn", 3000);
+        return;
+      }
+      sendMsg({ type: "SET_AUTO", enabled: false, mode: "once" });
+    };
+  }
+  if (btnAutoAlways) {
+    btnAutoAlways.onclick = (ev) => {
+      ev.stopPropagation();
+      clearSjAutoHoverTimer();
+      if (autoMenuEl) autoMenuEl.classList.add("hidden");
+      sendMsg({ type: "SET_AUTO", enabled: true, mode: "always" });
+    };
+  }
+  document.addEventListener("click", (ev) => {
+    if (autoMenuEl && autoMenuWrap && !autoMenuWrap.contains(ev.target)) {
+      autoMenuEl.classList.add("hidden");
+    }
+  });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && autoMenuEl) {
+      autoMenuEl.classList.add("hidden");
+    }
+  });
   $("btn-leave").onclick = () => {
     sendMsg({ type: "LEAVE" });
   };
@@ -1996,11 +2110,12 @@
     const tNorth = $("ttimer-north");
     const tWest = $("ttimer-west");
     const tEast = $("ttimer-east");
+    const tSouth = $("ttimer-south");
     if (!selfRow || !selfPill) return;
 
     // Hide all timers first
     selfRow.classList.add("hidden");
-    [tNorth, tWest, tEast].forEach((el) => el && el.classList.add("hidden"));
+    [tNorth, tWest, tEast, tSouth].forEach((el) => el && el.classList.add("hidden"));
     if (!state || state.yourSeat === null || state.yourSeat === undefined) return;
 
     // 15s calling countdown: horizontally centered above self hand (auto-pass at 0s).
@@ -2013,6 +2128,7 @@
       if (!isCurrentCaller) {
         selfPill.textContent = `⏱ ${rem}s`;
         selfPill.classList.toggle("urgent", rem <= 5);
+        selfPill.classList.remove("infinite");
         selfRow.classList.remove("hidden");
       }
       const meInfo = state.seats[me];
@@ -2026,19 +2142,24 @@
       return;
     }
 
-    // Play countdown: near active player's table spot (or centered above self hand for me)
-    if (state.phase === "PLAYING" && state.turnDeadlineTs && state.turnDeadlineTs > 0) {
-      const rem = Math.max(0, Math.ceil((state.turnDeadlineTs - Date.now()) / 1000));
-      const text = `⏱ ${rem}s`;
-      const urgent = rem <= 5;
-      const me = state.yourSeat;
-      const cur = state.currentTurn;
-      if (cur === me) {
-        selfPill.textContent = text;
-        selfPill.classList.toggle("urgent", urgent);
-        selfRow.classList.remove("hidden");
-      } else {
+    // Play countdown: on the table near whichever player is being waited on (including self)
+    if (state.phase === "PLAYING") {
+      const hasDeadline = state.turnDeadlineTs && state.turnDeadlineTs > 0;
+      const isInfinite = !(state.config && state.config.turnTimeout > 0);
+      if (hasDeadline || isInfinite) {
+        let text = "⏱ ♾️";
+        let urgent = false;
+        let infinite = true;
+        if (hasDeadline) {
+          const rem = Math.max(0, Math.ceil((state.turnDeadlineTs - Date.now()) / 1000));
+          text = `⏱ ${rem}s`;
+          urgent = rem <= 5;
+          infinite = false;
+        }
+        const me = state.yourSeat;
+        const cur = state.currentTurn;
         const spotMap = {
+          [me]: tSouth,
           [(me + 1) % 4]: tEast,
           [(me + 2) % 4]: tNorth,
           [(me + 3) % 4]: tWest,
@@ -2047,6 +2168,7 @@
         if (target) {
           target.textContent = text;
           target.classList.toggle("urgent", urgent);
+          target.classList.toggle("infinite", infinite);
           target.classList.remove("hidden");
         }
       }

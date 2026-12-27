@@ -644,6 +644,7 @@ class SSeatInfo:
     hand: List[SCard] = field(default_factory=list)
     passed_call: bool = False
     auto_play: bool = False
+    auto_play_once: bool = False
     timeout_streak: int = 0
 
 
@@ -852,6 +853,7 @@ class ShengjiRoom:
             if s is not None:
                 s.hand = []
                 s.passed_call = False
+                s.auto_play_once = False
 
     def set_ready(self, seat: int, frame_id: Optional[int] = None, action_id: Optional[str] = None) -> Tuple[bool, Optional[str], bool]:
         if not self._record_action(action_id):
@@ -1106,6 +1108,7 @@ class ShengjiRoom:
         self.kitty = buried
         self.buried_record = [c.alias for c in buried]
         info.hand = sort_shengji_hand([c for c in info.hand if c.card_id not in buried_ids], self.trump_suit, self.trump_rank)
+        info.auto_play_once = False
         # Snapshot exact 4-seat starting playing hands (4x25 + 8 kitty = 108) for end-of-frame reveal
         self.initial_hands = [
             [c.to_dict() for c in (s.hand if s is not None else [])]
@@ -1121,11 +1124,21 @@ class ShengjiRoom:
         self._bump()
         return True, None
 
-    def set_auto_play(self, seat: int, enabled: bool) -> bool:
+    def set_auto_play(self, seat: int, enabled: bool, mode: Optional[str] = None) -> bool:
         info = self.seats[seat]
         if info is None:
             return False
-        info.auto_play = bool(enabled)
+        if mode is None:
+            mode = "always" if enabled else "off"
+        if mode == "once":
+            info.auto_play = False
+            info.auto_play_once = True
+        elif mode == "always":
+            info.auto_play = True
+            info.auto_play_once = False
+        else:
+            info.auto_play = False
+            info.auto_play_once = False
         info.timeout_streak = 0
         self._bump()
         return True
@@ -1218,6 +1231,7 @@ class ShengjiRoom:
 
         if not is_auto:
             info.timeout_streak = 0
+            info.auto_play_once = False
         drawn_ids = {c.card_id for c in drawn}
         info.hand = [c for c in info.hand if c.card_id not in drawn_ids]
         self.current_trick.append((seat, drawn))
@@ -1409,6 +1423,7 @@ class ShengjiRoom:
         for s in self.seats:
             if s is not None:
                 s.ready = False
+                s.auto_play_once = False
 
         # After passing A, levels wrap back to 2 and increment completed laps (圈数); match continues!
         self.match_winner_team = None
@@ -1417,6 +1432,11 @@ class ShengjiRoom:
 
         self._bump()
         return result
+
+    def current_trick_winner(self) -> Optional[int]:
+        if not self.current_trick:
+            return None
+        return resolve_shengji_trick(self.current_trick, self.trump_suit, self.trump_rank)
 
     def snapshot_for_seat(self, viewer_seat: Optional[int], reveal_all: bool = False) -> dict:
         seats_out = []
@@ -1435,6 +1455,8 @@ class ShengjiRoom:
                     "handCount": len(s.hand),
                     "passedCall": s.passed_call,
                     "autoPlay": s.auto_play,
+                    "autoPlayOnce": s.auto_play_once,
+                    "autoPlayMode": "always" if s.auto_play else ("once" if s.auto_play_once else "off"),
                     "timeoutStreak": s.timeout_streak,
                 }
                 if reveal_all:
@@ -1487,6 +1509,7 @@ class ShengjiRoom:
             "leader": self.leader,
             "currentTurn": self.current_turn,
             "currentTrick": [{"seat": s, "cards": [c.to_dict() for c in cards]} for s, cards in self.current_trick],
+            "currentTrickWinner": self.current_trick_winner(),
             "leadCards": [c.to_dict() for c in self.lead_cards],
             "lastTrick": dict(self.last_trick),
             "lastTrickWinner": self.last_trick_winner,

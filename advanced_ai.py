@@ -521,9 +521,6 @@ def _dh_tc_marginal_value(
     cfg: GameConfig,
 ) -> float:
     """Estimated marginal score impact of awarding `tc_card` (TC) to a seat."""
-    if winner_non_tc_cnt <= 0:
-        # Holding TC alone carries pure multiplier risk until the frame ends (not free +50!).
-        return -12.0 * (1 + tc_card.exposed)
     old_mult = (
         1.0 + winner_tc_max_exp * cfg.mult_exp + winner_tc_cnt * cfg.mult_get
         if winner_tc_cnt > 0
@@ -531,8 +528,14 @@ def _dh_tc_marginal_value(
     )
     new_max_exp = max(winner_tc_max_exp, tc_card.exposed) if winner_tc_cnt > 0 else tc_card.exposed
     new_mult = 1.0 + new_max_exp * cfg.mult_exp + (winner_tc_cnt + 1) * cfg.mult_get
+    dm = new_mult - old_mult
+    if winner_non_tc_cnt <= 0:
+        # Holding TC with 0 scoring cards yet carries heavy multiplier risk against future negative points
+        # (avg non-TC base pool in 2-deck DH is -400 => -100/player; use -90 * v_scale * dm).
+        v_scale = cfg.base_score / 10.0
+        return -90.0 * v_scale * dm
     base_est = winner_sc / old_mult if old_mult > 1e-6 else winner_sc
-    return base_est * (new_mult - old_mult)
+    return base_est * dm
 
 
 def _dh_trick_marginal_ev(
@@ -848,21 +851,105 @@ def _dh_distinct_legal_plays(room: DoubleHeartsRoom, seat: int) -> List[List[Car
                 if key not in seen and validate_play(hand, cand, lead, room.first_round) == ERR_NORMAL:
                     seen.add(key)
                     plays.append(cand)
-        if len(lead) == 2 and len(plays) < 16:
-            reps = [grp[0] for grp in by_a.values()]
-            for i in range(len(reps)):
-                for j in range(i + 1, len(reps)):
-                    cand = sort_cards([reps[i], reps[j]])
-                    key = (cand[0].alias, cand[1].alias)
-                    if key in seen:
-                        continue
-                    if validate_play(hand, cand, lead, room.first_round) == ERR_NORMAL:
-                        seen.add(key)
+        if len(lead) == 2:
+            ls = lead[0].suit
+            same_reps = [grp[0] for grp in by_a.values() if grp[0].suit == ls]
+            if len(same_reps) >= 2:
+                all_nonpair: List[List[Card]] = []
+                for i in range(len(same_reps)):
+                    for j in range(i + 1, len(same_reps)):
+                        cand = sort_cards([same_reps[i], same_reps[j]])
+                        key = (cand[0].alias, cand[1].alias)
+                        if key in seen:
+                            continue
+                        if validate_play(hand, cand, lead, room.first_round) == ERR_NORMAL:
+                            all_nonpair.append(cand)
+                safe_np = [
+                    p for p in all_nonpair
+                    if all(not c.is_sheep and not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in p)
+                ]
+                other_np = [p for p in all_nonpair if p not in safe_np]
+                safe_np.sort(key=lambda p: (p[0].rank_value + p[1].rank_value, p[1].rank_value))
+                # Always keep a balanced span (low, mid, high, and low+high) so no range is truncated away.
+                picked_np: List[List[Card]] = []
+                def _add_np(cand: List[Card]) -> None:
+                    k = (cand[0].alias, cand[1].alias)
+                    if k not in seen:
+                        seen.add(k)
                         plays.append(cand)
-                        if len(plays) >= 18:
-                            break
-                if len(plays) >= 18:
-                    break
+                        picked_np.append(cand)
+                if len(safe_np) <= 14:
+                    for p in safe_np:
+                        _add_np(p)
+                else:
+                    # Include lowest, highest, and evenly spaced combos across the full sorted spectrum
+                    idxs = sorted({
+                        0, 1, len(safe_np) - 2, len(safe_np) - 1,
+                        *[int(round(t * (len(safe_np) - 1) / 9)) for t in range(10)],
+                    })
+                    for idx in idxs:
+                        _add_np(safe_np[idx])
+                    # Also ensure lowest+highest and highest pair around top rank are available
+                    low_c = min(same_reps, key=lambda c: (1 if (c.is_sheep or c.is_pig or c.is_transformer or c.is_negative_heart) else 0, c.rank_value))
+                    hi_safe = [c for c in same_reps if not c.is_sheep and not c.is_pig and not c.is_transformer and not c.is_negative_heart]
+                    if hi_safe:
+                        hi_c = max(hi_safe, key=lambda c: c.rank_value)
+                        if hi_c.alias != low_c.alias:
+                            lh = sort_cards([low_c, hi_c])
+                            if validate_play(hand, lh, lead, room.first_round) == ERR_NORMAL:
+                                _add_np(lh)
+                # Keep representative special-card combos (e.g. lowest mate with each special alias)
+                seen_spec: Set[str] = set()
+                other_np.sort(key=lambda p: (p[0].rank_value + p[1].rank_value, p[1].rank_value))
+                for p in other_np:
+                    if not safe_np and len(picked_np) < 16:
+                        _add_np(p)
+                        continue
+                    spec = tuple(sorted(c.alias for c in p if c.is_sheep or c.is_pig or c.is_transformer or c.is_negative_heart))
+                    sk = ",".join(spec)
+                    if sk not in seen_spec and len(plays) < 28:
+                        seen_spec.add(sk)
+                        _add_np(p)
+            else:
+                same_cards = [c for c in hand if c.suit == ls]
+                if len(same_cards) >= 2:
+                    pass  # Only repeated ranks of ls (pairs already added above).
+                else:
+                    # Void or partial void: keep distinct legal discards, prioritizing QS-shed & safe non-JD cards.
+                    out_reps = [grp[0] for grp in by_a.values() if grp[0].suit != ls]
+                    out_reps.sort(
+                        key=lambda c: (
+                            0 if c.is_pig else (1 if (not c.is_sheep and not c.is_transformer and not c.is_negative_heart) else (2 if c.is_negative_heart else 3)),
+                            -c.rank_value,
+                        )
+                    )
+                    if len(same_cards) == 1:
+                        base_c = same_cards[0]
+                        for oc in out_reps:
+                            cand = sort_cards([base_c, oc])
+                            key = (cand[0].alias, cand[1].alias)
+                            if key in seen:
+                                continue
+                            if validate_play(hand, cand, lead, room.first_round) == ERR_NORMAL:
+                                seen.add(key)
+                                plays.append(cand)
+                                if len(plays) >= 20:
+                                    break
+                    else:
+                        # Full void: test pairs first (already added above), then top diverse non-pair combos
+                        for i in range(min(len(out_reps), 8)):
+                            for j in range(i + 1, min(len(out_reps), 8)):
+                                cand = sort_cards([out_reps[i], out_reps[j]])
+                                key = (cand[0].alias, cand[1].alias)
+                                if key in seen:
+                                    continue
+                                if validate_play(hand, cand, lead, room.first_round) == ERR_NORMAL:
+                                    seen.add(key)
+                                    plays.append(cand)
+                                    if len(plays) >= 22:
+                                        break
+                            if len(plays) >= 22:
+                                break
     return plays or [[hand[0]]]
 
 
@@ -949,13 +1036,14 @@ def _dh_i_winner(tcodes: List[List[int]], leader: int) -> int:
     return (leader + wo) & 3
 
 
-def _dh_i_tc_marg(w_sc: float, w_ntc: int, w_tcc: int, w_tce: int, tc_exp: int, mult_exp: float, mult_get: float) -> float:
-    if w_ntc <= 0:
-        return -12.0 * (1 + tc_exp)
+def _dh_i_tc_marg(w_sc: float, w_ntc: int, w_tcc: int, w_tce: int, tc_exp: int, mult_exp: float, mult_get: float, v_scale: float = 1.0) -> float:
     om = (1.0 + w_tce * mult_exp + w_tcc * mult_get) if w_tcc > 0 else 1.0
     nme = tc_exp if (w_tcc == 0 or tc_exp > w_tce) else w_tce
     nm = 1.0 + nme * mult_exp + (w_tcc + 1) * mult_get
-    return (w_sc / om if om > 1e-6 else w_sc) * (nm - om)
+    dm = nm - om
+    if w_ntc <= 0:
+        return -90.0 * v_scale * dm
+    return (w_sc / om if om > 1e-6 else w_sc) * dm
 
 
 def _dh_i_discard_sc(
@@ -979,7 +1067,7 @@ def _dh_i_discard_sc(
     if k == 2:
         return -(_DH_I_UNIT_VAL[cc] * v_scale) * 1.5 - 30.0
     if k == 1:
-        return -_dh_i_tc_marg(a_sc[ws], a_ntc[ws], a_tcc[ws], a_tce[ws], _DH_I_EXP[cc], mult_exp, mult_get) * 1.15
+        return -_dh_i_tc_marg(a_sc[ws], a_ntc[ws], a_tcc[ws], a_tce[ws], _DH_I_EXP[cc], mult_exp, mult_get, v_scale) * 1.15
     if k == 8:
         hv = -(_DH_I_UNIT_VAL[cc] * v_scale)
         if ws == moon_t and a_h[ws] >= moon_feed_h:
@@ -1021,7 +1109,7 @@ def _dh_i_trick_ev(
         k = _DH_I_KIND[cc]
         if k == 1:
             ce = _DH_I_EXP[cc]
-            val += _dh_i_tc_marg(w_sc, ntc, tcc, tce, ce, mult_exp, mult_get)
+            val += _dh_i_tc_marg(w_sc, ntc, tcc, tce, ce, mult_exp, mult_get, v_scale)
             if tcc == 0 or ce > tce:
                 tce = ce
             tcc += 1
@@ -1206,7 +1294,7 @@ def _dh_i_rollout_pick(
     return best_p
 
 
-def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_horizon: int = 12) -> List[int]:
+def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_horizon: int = 26) -> List[int]:
     """Risk-aware determinized evaluation for DoubleHearts using compact int rollouts."""
     plays = _dh_distinct_legal_plays(room, seat)
     if len(plays) == 1:
@@ -1325,10 +1413,15 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_hori
     has_non_s_safe = any(c.suit != "S" and not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in my_hand)
     has_other_safe_lead = any(not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in my_hand)
     has_non_jd_lead = any(not c.is_sheep and not c.is_pig and not c.is_transformer and not c.is_negative_heart for c in my_hand)
+    has_jd = any(c.is_sheep for c in my_hand)
     my_cur_sc = base_scores[seat]
     seats_behind = len(behind_seats)
     has_qs_in_trick = any(c.is_pig for _, cs in room.current_trick for c in cs)
     has_safe_spade = any(c.suit == "S" and c.rank_value < 12 for c in my_hand)
+
+    has_non_jd_2card_follow = len(room.lead_cards) == 2 and any(
+        all(not c.is_sheep for c in act) for act in plays
+    )
 
     def bonus_fn(action: List[Card]) -> float:
         if (
@@ -1341,6 +1434,37 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_hori
         ):
             jd_pair_val = 2.0 * abs(action[0].value(base_score))
             return -p_opp_higher_d_pair * 0.75 * jd_pair_val
+        if len(room.lead_cards) == 2 and len(action) == 2:
+            ws = round_result([cs for _, cs in room.current_trick] + [action], room.leader)
+            if ws != seat:
+                pen = 0.0
+                if has_non_jd_2card_follow and any(c.is_sheep for c in action):
+                    pen -= sum(abs(c.value(base_score)) * 1.4 + 40.0 for c in action if c.is_sheep)
+                if not block_moon and any(c.is_pig for c in action):
+                    pen += sum(abs(c.value(base_score)) * 0.4 for c in action if c.is_pig)
+                ls = room.lead_cards[0].suit
+                is_void = not any(hc.suit == ls for hc in my_hand)
+                max_on_table = max(
+                    (tc.rank_value for _, tcs in room.current_trick for tc in tcs if tc.suit == ls),
+                    default=max(lc.rank_value for lc in room.lead_cards),
+                )
+                for c in action:
+                    if c.is_sheep or c.is_pig or c.is_transformer:
+                        continue
+                    if has_jd and c.suit == "D" and c.rank_value >= 12:
+                        continue
+                    if c.suit != ls:
+                        if not c.is_negative_heart:
+                            pen += c.rank_value * 2.5
+                        elif ws != moon_opp:
+                            pen += c.rank_value * 0.5 * v_scale
+                    elif not is_void and c.rank_value <= max_on_table:
+                        if not c.is_negative_heart:
+                            pen += c.rank_value * 2.5
+                        elif ws != moon_opp:
+                            pen += c.rank_value * 0.5 * v_scale
+                return pen
+            return 0.0
         if len(action) != 1:
             return 0.0
         c = action[0]
@@ -1355,8 +1479,14 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_hori
         if len(room.lead_cards) == 1:
             ls = room.lead_cards[0].suit
             is_void = not any(hc.suit == ls for hc in my_hand)
-            if is_void and not c.is_pig and not c.is_sheep and not c.is_transformer and not c.is_negative_heart:
-                return c.rank_value * 2.5
+            if is_void and not c.is_pig and not c.is_sheep and not c.is_transformer:
+                if has_jd and c.suit == "D" and c.rank_value >= 12:
+                    return 0.0
+                if not c.is_negative_heart:
+                    return c.rank_value * 2.5
+                ws = round_result([cs for _, cs in room.current_trick] + [[c]], room.leader)
+                if ws != moon_opp:
+                    return c.rank_value * 0.5 * v_scale
             if not is_void and c.suit == ls and not c.is_sheep and not c.is_transformer:
                 max_on_table = max(
                     (tc.rank_value for _, tcs in room.current_trick for tc in tcs if tc.suit == ls),
@@ -1538,10 +1668,17 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_hori
                                 psum[ww] += vv
                     ldr = ww
 
+            finished = not hands[ldr]
             scs = [0.0, 0.0, 0.0, 0.0]
             for i in range(4):
                 if ntc[i] == 0:
-                    scs[i] = etcs[i]
+                    if finished:
+                        scs[i] = etcs[i]
+                    elif tcc[i] > 0:
+                        # Early horizon truncation: never award fake free +50/+100/+200 for unfinished TC-only hands.
+                        scs[i] = -90.0 * v_scale * (tce[i] * mult_exp + tcc[i] * mult_get)
+                    else:
+                        scs[i] = 0.0
                 else:
                     hs = -hsum[i] if hrs[i] == total_hearts else hsum[i]
                     os_ = osum[i] - 2.0 * psum[i] if (hrs[i] == total_hearts and ntc[i] + tcc[i] == total_scored) else osum[i]

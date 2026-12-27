@@ -447,7 +447,38 @@
     let editingId = null;
     let defaultsLoaded = false;
     let toastTimer = null;
-    let botSeq = 1;
+    const EMPEROR_BOT_NAMES = [
+      "嬴政", "胡亥",
+      "刘邦", "刘盈", "刘恒", "刘启", "刘彻", "刘询", "刘骜", "刘欣",
+      "刘秀", "刘庄", "刘肇", "刘宏", "刘协",
+      "曹丕", "曹睿", "刘备", "刘禅", "孙权",
+      "司马炎", "司马衷", "司马睿", "司马绍",
+      "刘裕", "萧道成", "萧衍", "陈霸先", "元宏", "高洋", "宇文邕",
+      "杨坚", "杨广",
+      "李渊", "李世民", "李治", "武曌", "李显", "李旦", "李隆基",
+      "李亨", "李豫", "李纯", "李忱", "李晔",
+      "朱温", "李存勖", "石敬瑭", "郭威", "柴荣", "李煜",
+      "赵匡胤", "赵光义", "赵恒", "赵桢", "赵曙", "赵顼", "赵煦", "赵佶", "赵构", "赵昀",
+      "完颜雍", "完颜亮", "忽必烈",
+      "朱元璋", "朱允炆", "朱棣", "朱高炽", "朱瞻基", "朱祁镇", "朱祁钰",
+      "朱见深", "朱厚照", "朱翊钧", "朱常洛", "朱由校", "朱由检",
+      "福临", "玄烨", "胤禛", "弘历", "旻宁", "载淳", "溥仪",
+    ];
+    const recentBotNames = new Set();
+
+    function pickRandomEmperorName(usedNames = []) {
+      const blocked = new Set([...usedNames, ...recentBotNames]);
+      let pool = EMPEROR_BOT_NAMES.filter((n) => !blocked.has(n));
+      if (pool.length === 0) {
+        recentBotNames.clear();
+        const seatSet = new Set(usedNames);
+        pool = EMPEROR_BOT_NAMES.filter((n) => !seatSet.has(n));
+      }
+      if (pool.length === 0) pool = EMPEROR_BOT_NAMES;
+      const picked = pool[Math.floor(Math.random() * pool.length)];
+      recentBotNames.add(picked);
+      return picked;
+    }
 
     const $ = (id) => document.getElementById(id);
 
@@ -681,7 +712,8 @@
               showToast(`已打开上帝模式客户端: ${inst.name}`);
               return;
             } else if (act === "bot") {
-              const botName = `Bot${botSeq++}`;
+              const seatedNames = ((inst.health && inst.health.seats) || []).filter(Boolean).map((s) => s.name);
+              const botName = pickRandomEmperorName(seatedNames);
               const botUrl = `${inst.localUrl}/?test=1&latency=1200&name=${encodeURIComponent(botName)}`;
               window.open(botUrl, "_blank");
               showToast(`已打开测试Bot: ${botName} (1200ms)`);

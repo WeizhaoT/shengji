@@ -229,7 +229,7 @@ class BaseConnectionManager:
         if phase_val == "BURYING" and self.game_type == "shengji":
             d = self.room.dealer
             d_info = self.room.seats[d] if d is not None else None
-            if d is not None and d_info is not None and d_info.auto_play:
+            if d is not None and d_info is not None and (d_info.auto_play or d_info.auto_play_once):
                 epoch = self.room.frame_epoch
                 delay = getattr(self.room.config, "auto_play_delay", 0.45)
                 self._auto_play_task = asyncio.create_task(self._auto_bury_worker(epoch, d, delay))
@@ -243,10 +243,11 @@ class BaseConnectionManager:
         epoch = self.room.frame_epoch
         turn_seq = self.room.turn_seq
 
-        if info.auto_play:
+        if info.auto_play or info.auto_play_once:
             delay = getattr(self.room.config, "auto_play_delay", 0.45)
+            reason = "本轮托管出牌" if (info.auto_play_once and not info.auto_play) else "托管出牌"
             self._auto_play_task = asyncio.create_task(
-                self._auto_play_turn_worker(epoch, turn_seq, cur, delay, "托管出牌")
+                self._auto_play_turn_worker(epoch, turn_seq, cur, delay, reason)
             )
             return
 
@@ -281,6 +282,9 @@ class BaseConnectionManager:
         )
         if not ok or ev is None:
             return
+        s_info = self.room.seats[seat]
+        if s_info is not None and s_info.auto_play_once:
+            s_info.auto_play_once = False
         self.room.turn_deadline_ts = None
         self.log(f"Seat {seat} {reason}: {card_ids}")
         if self.game_type == "shengji" and (ev.get("throwPending") or ev.get("throwFailed")):
@@ -317,7 +321,7 @@ class BaseConnectionManager:
             if self.room.frame_epoch != epoch or self.room.phase != SPhase.BURYING or self.room.dealer != seat:
                 return
             info = self.room.seats[seat]
-            if info is None or not info.auto_play:
+            if info is None or not (info.auto_play or info.auto_play_once):
                 return
             ids = self._compute_ai_suggestion(seat, "BURY")
             ok, err = self.room.submit_bury(seat, ids, frame_id=self.room.frame_id, action_id=f"auto-bury-{epoch}")
@@ -344,7 +348,7 @@ class BaseConnectionManager:
             ):
                 return
             info = self.room.seats[seat]
-            if info is None or not info.auto_play:
+            if info is None or not (info.auto_play or info.auto_play_once):
                 return
             if self.game_type == "shengji":
                 sj_view = clone_sj_view_for_ai(self.room, seat)
@@ -364,7 +368,7 @@ class BaseConnectionManager:
             ):
                 return
             info = self.room.seats[seat]
-            if info is None or not info.auto_play:
+            if info is None or not (info.auto_play or info.auto_play_once):
                 return
             if ids:
                 await self._execute_auto_play_locked(seat, turn_seq, ids, reason)
@@ -710,9 +714,12 @@ class ConnectionManager(BaseConnectionManager):
                 return
 
             if mtype == "SET_AUTO":
-                enabled = bool(msg.get("enabled", False))
-                self.room.set_auto_play(seat, enabled)
-                self.log(f"Seat {seat} 托管 {'ON' if enabled else 'OFF'}")
+                mode = str(msg.get("mode", "")).strip().lower()
+                if mode not in ("off", "once", "always"):
+                    mode = "always" if bool(msg.get("enabled", False)) else "off"
+                self.room.set_auto_play(seat, mode != "off", mode=mode)
+                label = "本轮托管" if mode == "once" else ("长期托管 ON" if mode == "always" else "托管 OFF")
+                self.log(f"Seat {seat} {label}")
                 if self.room.current_turn == seat and self.room.phase == GamePhase.PLAYING:
                     self._on_turn_ready()
                 await self.broadcast_sync()
@@ -1168,9 +1175,12 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 return
 
             if mtype == "SET_AUTO":
-                enabled = bool(msg.get("enabled", False))
-                self.room.set_auto_play(seat, enabled)
-                self.log(f"Seat {seat} 托管 {'ON' if enabled else 'OFF'}")
+                mode = str(msg.get("mode", "")).strip().lower()
+                if mode not in ("off", "once", "always"):
+                    mode = "always" if bool(msg.get("enabled", False)) else "off"
+                self.room.set_auto_play(seat, mode != "off", mode=mode)
+                label = "本轮托管" if mode == "once" else ("长期托管 ON" if mode == "always" else "托管 OFF")
+                self.log(f"Seat {seat} {label}")
                 if self.room.phase == SPhase.PLAYING and self.room.current_turn == seat:
                     self._on_turn_ready()
                 elif self.room.phase == SPhase.BURYING and self.room.dealer == seat:

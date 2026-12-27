@@ -168,6 +168,7 @@
         <div class="turn-timer-spot ttimer-north hidden" id="ttimer-north">⏱ 0s</div>
         <div class="turn-timer-spot ttimer-west hidden" id="ttimer-west">⏱ 0s</div>
         <div class="turn-timer-spot ttimer-east hidden" id="ttimer-east">⏱ 0s</div>
+        <div class="turn-timer-spot ttimer-south hidden" id="ttimer-south">⏱ 0s</div>
         <div id="center-status"></div>
       </div>
 
@@ -184,20 +185,28 @@
     <!-- Bottom Self Area -->
     <footer id="bottom-area">
       <div id="self-bar">
-        <div id="self-profile"></div>
-        <div id="action-bar">
+        <div id="self-left">
+          <div id="self-profile"></div>
           <div id="action-hint"></div>
+        </div>
+        <div id="action-center">
+          <button id="btn-ready" class="act-btn primary hidden" type="button">准备</button>
           <div id="call-btn-group" class="hidden"></div>
-          <div id="action-buttons">
-            <button id="btn-ready" class="act-btn primary hidden" type="button">准备</button>
-            <button id="btn-pass" class="act-btn secondary hidden" type="button">过</button>
-            <button id="btn-bury" class="act-btn accent hidden" type="button">埋底</button>
-            <button id="btn-play" class="act-btn primary hidden" type="button">出牌</button>
-            <button id="btn-clear" class="act-btn secondary hidden" type="button">重选</button>
+          <button id="btn-pass" class="act-btn secondary hidden" type="button">过</button>
+          <button id="btn-bury" class="act-btn accent hidden" type="button">埋底</button>
+          <button id="btn-play" class="act-btn primary hidden" type="button">出牌</button>
+          <button id="btn-clear" class="act-btn secondary hidden" type="button">重选</button>
+        </div>
+        <div id="action-buttons">
+          <div id="auto-menu-wrap" class="auto-menu-wrap">
             <button id="btn-auto" class="act-btn secondary" type="button">托管</button>
-            <button id="btn-last" class="act-btn secondary" type="button">上一轮</button>
-            <button id="btn-leave" class="act-btn danger" type="button">离开</button>
+            <div id="auto-menu" class="auto-menu hidden" role="menu">
+              <button id="btn-auto-once" class="auto-menu-opt" type="button" role="menuitem">托管本轮</button>
+              <button id="btn-auto-always" class="auto-menu-opt" type="button" role="menuitem">长期托管</button>
+            </div>
           </div>
+          <button id="btn-last" class="act-btn secondary" type="button">上一轮</button>
+          <button id="btn-leave" class="act-btn danger" type="button">离开</button>
         </div>
       </div>
       <div id="self-timer-row" class="self-timer-row hidden">
@@ -289,6 +298,8 @@
   </div>
 
   <script src="/static/js/audio.js"></script>
+  <script src="/static/js/drag_select.js"></script>
+  <script src="/static/js/bot_names.js"></script>
   <script src="/static/js/shengji.js"></script>
 </body>
 </html>

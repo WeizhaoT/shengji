@@ -92,7 +92,7 @@
   let godPanelOpen = true;
   let testTimer = null;
   let testActionKey = "";
-  let testFallbackName = `Test-${Math.floor(100 + Math.random() * 900)}`;
+  let testFallbackName = "";
 
   function cancelTestAction(resetKey = true) {
     if (testTimer !== null) {
@@ -194,6 +194,12 @@
           testConfig.preferredSeat !== null && emptySeats.includes(testConfig.preferredSeat)
             ? testConfig.preferredSeat
             : pickRandom(emptySeats);
+        if (!testFallbackName) {
+          const used = (state.seats || []).filter(Boolean).map((s) => s.name);
+          testFallbackName = typeof window.pickRandomBotName === "function"
+            ? window.pickRandomBotName(lang, used)
+            : (lang === "zh" ? "刘彻" : `Test-${Math.floor(100 + Math.random() * 900)}`);
+        }
         const chosenName = (nameField.value || testConfig.preferredName || myName || testFallbackName).trim();
         myName = chosenName;
         nameField.value = chosenName;
@@ -246,8 +252,10 @@
     leader: 0,
     currentTurn: 0,
     currentTrick: [],
+    currentTrickWinner: null,
     leadCards: [],
     lastTrick: {},
+    lastTrickWinner: null,
     showScoreboard: false,
     lastFrameScores: [0, 0, 0, 0],
     lastDisconnectName: null,
@@ -273,11 +281,17 @@
   const speakerBtn = $("speaker-btn");
   const centerPanel = $("center-panel");
   const handPanel = $("hand-panel");
+  const handButtons = $("hand-buttons");
   const cardsPanel = $("cards-panel");
+  let currentHandPanelW = 720;
   const midBtn = $("mid-btn");
   const lastRoundBtn = $("last-round-btn");
+  const dhAutoWrap = $("dh-auto-wrap");
   const dhAutoBtn = $("dh-auto-btn");
-  const dhTimerPill = $("dh-timer-pill");
+  const dhAutoMenu = $("dh-auto-menu");
+  const dhAutoOnceBtn = $("dh-auto-once-btn");
+  const dhAutoAlwaysBtn = $("dh-auto-always-btn");
+  const dhTimerEls = [0, 1, 2, 3].map((i) => $(`dh-timer-${i}`));
   const helperLabel = $("helper-label");
   const bigHelperLabel = $("big-helper-label");
   const passLabel = $("pass-label");
@@ -568,6 +582,22 @@
     return 30 + Math.floor(avtScale / 2); // getAvtCenterY
   }
 
+  function computeHandLayout(n) {
+    const cardW = 114;
+    const minStep = 24;
+    const maxStep = 32; // compact upper bound (~28% of 114px)
+    const maxCards = state && state.config && state.config.numDecks === 1 ? 13 : 26;
+    const fullHandStep = minStep + Math.min(4, Math.max(0, Math.floor((currentHandPanelW - 720) / 110)));
+    const progress = maxCards > 2 ? Math.max(0, Math.min(1, (maxCards - n) / (maxCards - 2))) : 1;
+    const byCount = fullHandStep + (maxStep - fullHandStep) * progress;
+    const byScreen = n > 1 ? (currentHandPanelW - 8 - cardW) / (n - 1) : maxStep;
+    const step = n > 1
+      ? Math.max(minStep, Math.min(maxStep, Math.round(Math.min(byCount, byScreen))))
+      : 0;
+    const x0 = Math.floor((currentHandPanelW - Math.max(0, n - 1) * step - cardW) / 2);
+    return { step, x0 };
+  }
+
   function layoutGame() {
     const w = fullWindow.clientWidth - 40;
     const h = fullWindow.clientHeight - 40;
@@ -639,12 +669,28 @@
     Object.assign(rulePanel.style, { left: `${cx0}px`, top: `${Math.floor((topH - 160) / 2)}px` });
     Object.assign(speakerBtn.style, { left: `${w - 60}px`, top: "0px" });
 
-    // HandPanel
+    // HandPanel (dynamic width based on available space between side columns; 114x156 hand cards)
+    currentHandPanelW = Math.max(720, Math.min(1160, w - 420));
     const handOffset = proj(-250, -avtH, -200);
     Object.assign(handPanel.style, {
-      left: `${Math.floor((w - 700) / 2)}px`,
-      top: `${h + handOffset}px`,
+      left: `${Math.floor((w - currentHandPanelW) / 2)}px`,
+      top: `${h + handOffset - 10}px`,
+      width: `${currentHandPanelW}px`,
     });
+    if (handButtons) Object.assign(handButtons.style, { width: `${currentHandPanelW}px` });
+    Object.assign(cardsPanel.style, { width: `${currentHandPanelW}px` });
+    Object.assign(midBtn.style, { left: `${Math.floor((currentHandPanelW - 140) / 2)}px` });
+    Object.assign(lastRoundBtn.style, { left: `${currentHandPanelW - 150}px` });
+    const handNodes = cardsPanel.querySelectorAll(".card-hand");
+    if (handNodes.length > 0) {
+      const { step, x0 } = computeHandLayout(handNodes.length);
+      handNodes.forEach((node, i) => {
+        node.style.left = `${x0 + i * step}px`;
+      });
+    }
+    if (state && (state.phase === "PLAYING" || state.phase === "ROUND_END" || state.phase === "FRAME_END" || state.phase === "EXHIBITING")) {
+      renderCenterPanel();
+    }
 
     // CenterPanel (PokerTableLayout)
     Object.assign(centerPanel.style, {
@@ -654,11 +700,17 @@
       height: `${ch}px`,
     });
 
-    // Table sections (700x180)
-    Object.assign(secEls[0].style, { left: `${Math.floor((cw - 700) / 2)}px`, top: `${ch - 180}px` });
+    // Table sections (700x180; cards unified at 114x156)
+    Object.assign(secEls[0].style, { left: `${Math.floor((cw - 700) / 2)}px`, top: `${ch - 190}px` });
     Object.assign(secEls[1].style, { left: `${cw - 700}px`, top: `${Math.floor((ch - 180) / 2)}px` });
     Object.assign(secEls[2].style, { left: `${Math.floor((cw - 700) / 2)}px`, top: "0px" });
     Object.assign(secEls[3].style, { left: "0px", top: `${Math.floor((ch - 180) / 2)}px` });
+
+    // Table turn timers near each seat's play spot
+    if (dhTimerEls[0]) Object.assign(dhTimerEls[0].style, { left: `${Math.floor(cw / 2)}px`, top: `${ch - 105}px` });
+    if (dhTimerEls[1]) Object.assign(dhTimerEls[1].style, { left: `${cw - 88}px`, top: `${Math.floor(ch / 2)}px` });
+    if (dhTimerEls[2]) Object.assign(dhTimerEls[2].style, { left: `${Math.floor(cw / 2)}px`, top: "90px" });
+    if (dhTimerEls[3]) Object.assign(dhTimerEls[3].style, { left: "88px", top: `${Math.floor(ch / 2)}px` });
 
     // Helper labels & Scoreboard
     Object.assign(helperLabel.style, { left: `${Math.floor((cw - 360) / 2)}px`, top: `${Math.floor((ch - 120) / 2)}px` });
@@ -1007,7 +1059,8 @@
         rows.push(`<div class="dh-suit-row"><span class="dh-suit-tag ${suitMeta[s].cls}">${suitMeta[s].sym}</span><div class="dh-suit-cards">${list.map((c, idx) => cardHtml(c, idx)).join("")}</div></div>`);
       }
       el.innerHTML = `${headHtml(absSeat, dirLbl)}${rows.join("")}`;
-      const sideAvail = Math.max(130, Math.min(255, (availW - Math.min(500, availW * 0.46)) / 2 - 58));
+      const centerW = Math.max(340, Math.min(480, availW * 0.40));
+      const sideAvail = Math.max(120, Math.min(255, (availW - centerW) / 2 - 58));
       el.querySelectorAll(".dh-suit-cards").forEach((row) => fitOverlap(row, sideAvail));
     };
 
@@ -1019,6 +1072,7 @@
 
     const centerBox = overlay.querySelector(".dh-end-center-spacer");
     if (centerBox) {
+      const hdrHtml = `<div class="dh-end-sb-row dh-end-sb-head"><span class="dh-end-sb-name">${lang === "zh" ? "玩家" : "Player"}</span><span class="dh-end-sb-num">${lang === "zh" ? "总分" : "Total"}</span><span class="dh-end-sb-num">${lang === "zh" ? "本局" : "Frame"}</span></div>`;
       const rowsHtml = order.map((idx) => {
         const s = state.seats[idx];
         const f = frameScores[idx];
@@ -1027,30 +1081,45 @@
       }).join("");
       const meReady = state.yourSeat !== null && state.seats[state.yourSeat] && state.seats[state.yourSeat].ready;
       const readyLabel = meReady ? (lang === "zh" ? "已准备" : "Ready!") : (lang === "zh" ? "准备下一局" : "Ready");
-      centerBox.innerHTML = `<div class="dh-end-sb-title">${escapeHtml(t.scoreboardTitle)}</div><div class="dh-end-sb-table">${rowsHtml}</div><button type="button" id="dh-end-sb-ready-btn" class="dh-end-sb-ready" ${meReady ? "disabled" : ""}>${readyLabel}</button>`;
+      centerBox.innerHTML = `<div class="dh-end-sb-title">${escapeHtml(t.scoreboardTitle)}</div><div class="dh-end-sb-table">${hdrHtml}${rowsHtml}</div><button type="button" id="dh-end-sb-ready-btn" class="dh-end-sb-ready" ${meReady ? "disabled" : ""}>${readyLabel}</button>`;
       const rb = $("dh-end-sb-ready-btn");
       if (rb) rb.onclick = () => sendAction("READY", {});
     }
   }
 
   // ==================== TABLE SECTIONS ====================
-  function renderSectionCards(el, rel, cards) {
-    // Remove old cards only
-    el.querySelectorAll(".card").forEach((n) => n.remove());
+  function renderSectionCards(el, rel, cards, isWinner = false) {
+    // Remove old cards and winner badge only
+    el.querySelectorAll(".card, .trick-win-badge").forEach((n) => n.remove());
     if (!cards || cards.length === 0) return;
     const sorted = C.sortCards(cards);
     const n = sorted.length;
+    const cardW = 114;
+    const handCount = (state.myHand || []).length;
+    const handStep = handCount > 1 ? computeHandLayout(handCount).step : computeHandLayout(2).step;
+    const step = n > 1 ? Math.min(handStep, Math.floor((696 - cardW) / (n - 1))) : 0;
     let x0;
     if (rel === 3) x0 = 2; // LEFT
-    else if (rel === 1) x0 = 603 - 24 * (n - 1); // RIGHT
-    else x0 = Math.floor((605 - 24 * (n - 1)) / 2); // TOP/BOTTOM
+    else if (rel === 1) x0 = 700 - 2 - cardW - step * (n - 1); // RIGHT
+    else x0 = Math.floor((700 - cardW - step * (n - 1)) / 2); // TOP/BOTTOM
     sorted.forEach((card, i) => {
       const node = createCardElement(card, {});
-      node.style.left = `${x0 + i * 24}px`;
-      node.style.top = "25px";
+      if (isWinner) node.classList.add("trick-winner");
+      node.style.left = `${x0 + i * step}px`;
+      node.style.top = "20px";
       node.style.zIndex = String(i + 1);
       el.appendChild(node);
     });
+    if (isWinner) {
+      const badge = document.createElement("span");
+      badge.className = "trick-win-badge";
+      badge.textContent = lang === "zh" ? "👑 最大" : "👑 Best";
+      const centerX = x0 + Math.floor((step * (n - 1) + cardW) / 2);
+      badge.style.left = `${centerX}px`;
+      badge.style.top = "0px";
+      badge.style.zIndex = String(n + 5);
+      el.appendChild(badge);
+    }
   }
 
   function renderSectionText(el, text) {
@@ -1153,12 +1222,14 @@
       if (historyShown) {
         for (let abs = 0; abs < 4; abs++) {
           const cards = state.lastTrick[String(abs)] || [];
-          renderSectionCards(secEls[relLoc(abs)], relLoc(abs), cards);
+          const isWin = cards.length > 0 && state.lastTrickWinner === abs;
+          renderSectionCards(secEls[relLoc(abs)], relLoc(abs), cards, isWin);
         }
       } else {
         for (const item of state.currentTrick || []) {
           const r = relLoc(item.seat);
-          renderSectionCards(secEls[r], r, item.cards);
+          const isWin = item.cards && item.cards.length > 0 && state.currentTrickWinner === item.seat;
+          renderSectionCards(secEls[r], r, item.cards, isWin);
         }
       }
       if (pendingErrHtml) {
@@ -1200,30 +1271,59 @@
     return "NONE";
   }
 
+  function getDhAutoMode(s) {
+    if (!s) return "off";
+    if (s.autoPlayMode) return s.autoPlayMode;
+    if (s.autoPlay) return "always";
+    if (s.autoPlayOnce) return "once";
+    return "off";
+  }
+
   function updateDhAutoAndTimer() {
-    if (!dhAutoBtn || !dhTimerPill) return;
+    dhTimerEls.forEach((el) => el && el.classList.add("hidden"));
+    if (!dhAutoBtn) return;
     const me = state.yourSeat !== null ? state.seats[state.yourSeat] : null;
     if (!me) {
+      if (dhAutoWrap) dhAutoWrap.classList.add("hidden");
       dhAutoBtn.classList.add("hidden");
-      dhTimerPill.classList.add("hidden");
+      if (dhAutoMenu) dhAutoMenu.classList.add("hidden");
       return;
     }
+    if (dhAutoWrap) dhAutoWrap.classList.remove("hidden");
     dhAutoBtn.classList.remove("hidden");
-    const isAuto = !!me.autoPlay;
-    dhAutoBtn.classList.toggle("active", isAuto);
-    dhAutoBtn.textContent = isAuto
+    const mode = getDhAutoMode(me);
+    dhAutoBtn.classList.toggle("active", mode === "always");
+    dhAutoBtn.classList.toggle("once-active", mode === "once");
+    if (mode !== "off" && dhAutoMenu) dhAutoMenu.classList.add("hidden");
+    dhAutoBtn.textContent = mode === "always"
       ? (lang === "zh" ? "取消托管" : "Cancel Auto")
-      : (lang === "zh" ? "托管" : "Auto");
+      : mode === "once"
+        ? (lang === "zh" ? "取消本轮" : "Cancel Once")
+        : (lang === "zh" ? "托管" : "Auto");
+    if (dhAutoOnceBtn) dhAutoOnceBtn.textContent = lang === "zh" ? "托管本轮" : "Auto This Turn";
+    if (dhAutoAlwaysBtn) dhAutoAlwaysBtn.textContent = lang === "zh" ? "长期托管" : "Auto Always";
 
-    const dl = state.turnDeadlineTs;
-    if (state.phase === "PLAYING" && dl && dl > 0) {
-      const rem = Math.max(0, Math.ceil((dl - Date.now()) / 1000));
-      const who = state.seats[state.currentTurn] ? state.seats[state.currentTurn].name : "";
-      dhTimerPill.textContent = `⏱ ${who ? who + " " : ""}${rem}s`;
-      dhTimerPill.classList.toggle("urgent", rem <= 5);
-      dhTimerPill.classList.remove("hidden");
-    } else {
-      dhTimerPill.classList.add("hidden");
+    if (state.phase === "PLAYING" && state.currentTurn !== null && state.currentTurn !== undefined) {
+      const dl = state.turnDeadlineTs;
+      const hasDeadline = !!(dl && dl > 0);
+      const isInfinite = !(state.config && state.config.turnTimeout > 0);
+      if (hasDeadline || isInfinite) {
+        const rel = relLoc(state.currentTurn);
+        const target = dhTimerEls[rel];
+        if (target) {
+          if (hasDeadline) {
+            const rem = Math.max(0, Math.ceil((dl - Date.now()) / 1000));
+            target.textContent = `⏱ ${rem}s`;
+            target.classList.toggle("urgent", rem <= 5);
+            target.classList.remove("infinite");
+          } else {
+            target.textContent = "⏱ ♾️";
+            target.classList.remove("urgent");
+            target.classList.add("infinite");
+          }
+          target.classList.remove("hidden");
+        }
+      }
     }
   }
 
@@ -1242,9 +1342,21 @@
     return null; // null => all cards unmasked (wait/idle)
   }
 
+  function canPreselectPlay() {
+    if (state.phase !== "PLAYING") return false;
+    if (state.yourSeat === null || state.yourSeat === undefined) return false;
+    if (state.currentTurn === state.yourSeat) return false;
+    if (!state.myHand || state.myHand.length === 0) return false;
+    if (!state.leadCards || state.leadCards.length === 0) return false;
+    if ((state.currentTrick || []).some((e) => e && e.seat === state.yourSeat)) return false;
+    return true;
+  }
+
   function renderHandPanel() {
     const t = T();
     const mode = currentButtonMode();
+    const preselect = mode === "NONE" && canPreselectPlay();
+    const cardMode = preselect ? "PLAY" : mode;
 
     // Update midButton
     if (mode === "NONE") {
@@ -1274,21 +1386,21 @@
     lastRoundBtn.classList.toggle("hidden", !showLast);
     lastRoundBtn.disabled = !showLast || Object.keys(state.lastTrick || {}).length === 0;
 
-    // Render cards in hand
+    // Render cards in hand (114x156, +20% over table cards, responsive spacing)
     const hand = C.sortCards(state.myHand || []);
     const n = hand.length;
-    const x0 = Math.floor((700 - (n - 1) * 24 - 95) / 2);
+    const { step, x0 } = computeHandLayout(n);
 
-    const isInteractive = mode === "TRADE" || mode === "EXPOSE" || mode === "PLAY";
+    const isInteractive = cardMode === "TRADE" || cardMode === "EXPOSE" || cardMode === "PLAY";
     let maskSet = null; // cards that stay UNMASKED
-    if (mode === "PLAY") {
+    if (cardMode === "PLAY") {
       maskSet = C.getHintFeasibleIds(hand, state.leadCards, Array.from(selectedCardIds), state.firstRound);
-    } else if (mode === "EXPOSE") {
+    } else if (cardMode === "EXPOSE") {
       maskSet = new Set(hand.filter((c) => C.isExposable(c)).map((c) => c.id));
-    } else if (mode === "TRADE") {
+    } else if (cardMode === "TRADE") {
       maskSet = selectedCardIds.size < 3 ? new Set(hand.map((c) => c.id)) : new Set();
     } else if (state.phase === "PLAYING" || state.phase === "ROUND_END") {
-      maskSet = new Set(); // dimmed while waiting for others to play
+      maskSet = new Set(); // dimmed while waiting for first lead / after playing / round end
     }
 
     // Prune any selectedCardIds no longer in hand
@@ -1307,11 +1419,11 @@
         masked: isMasked,
         highlightIn: highlightedTradeInIds.has(card.id),
       });
-      el.style.left = `${x0 + i * 24}px`;
-      el.style.top = isSelected ? "0px" : "30px";
+      el.style.left = `${x0 + i * step}px`;
+      el.style.top = isSelected ? "0px" : "24px";
       el.style.zIndex = String(i + 1);
       if (isInteractive) {
-        el.addEventListener("click", () => onCardClick(card, mode));
+        el.addEventListener("click", () => onCardClick(card, cardMode));
       }
       cardsPanel.appendChild(el);
     });
@@ -1352,6 +1464,51 @@
 
     renderHandPanel();
     renderCenterPanel();
+  }
+
+  if (typeof window.attachCardDragSelect === "function") {
+    window.attachCardDragSelect({
+      container: cardsPanel,
+      cardSelector: ".card-hand",
+      getId: (el) => parseInt(el.dataset.id, 10),
+      isEnabled: () => {
+        const mode = currentButtonMode();
+        return mode === "TRADE" || mode === "EXPOSE" || mode === "PLAY" || (mode === "NONE" && canPreselectPlay());
+      },
+      onToggle: (el, cid) => {
+        const rawMode = currentButtonMode();
+        const mode = (rawMode === "NONE" && canPreselectPlay()) ? "PLAY" : rawMode;
+        const card = (state.myHand || []).find((c) => c.id === cid);
+        if (!card) return;
+        pendingErrHtml = "";
+        highlightedTradeInIds.clear();
+        if (selectedCardIds.has(cid)) {
+          selectedCardIds.delete(cid);
+          el.style.top = "24px";
+          return;
+        }
+        if (mode === "TRADE") {
+          if (selectedCardIds.size >= 3) return;
+          selectedCardIds.add(cid);
+          el.style.top = "0px";
+        } else if (mode === "EXPOSE") {
+          if (!C.isExposable(card)) return;
+          selectedCardIds.add(cid);
+          el.style.top = "0px";
+        } else if (mode === "PLAY") {
+          const feasible = C.getFeasibleIds(state.myHand, state.leadCards, Array.from(selectedCardIds), state.firstRound);
+          if (!feasible.has(cid)) return;
+          selectedCardIds.add(cid);
+          el.style.top = "0px";
+        }
+      },
+      onFinish: (count) => {
+        if (count > 0) {
+          renderHandPanel();
+          renderCenterPanel();
+        }
+      },
+    });
   }
 
   function getForcedFollowIds(hand, leadCards, firstRound) {
@@ -1413,7 +1570,7 @@
     if (st.currentTurn !== me || st.leader === me) return false;
     const meInfo = st.seats && st.seats[me];
     const leaderInfo = st.seats && st.seats[st.leader];
-    if (!meInfo || meInfo.autoPlay || !leaderInfo || leaderInfo.handCount !== 0) return false;
+    if (!meInfo || meInfo.autoPlay || meInfo.autoPlayOnce || !leaderInfo || leaderInfo.handCount !== 0) return false;
     const hand = st.myHand || [];
     const lead = st.leadCards || [];
     // For single last card, the server's 0.5s auto-play handles it to avoid duplicate-submit race.
@@ -1427,7 +1584,7 @@
     if (st.currentTurn !== me) return false;
     if (st.leadCards && st.leadCards.length > 0) return false;
     const meInfo = st.seats && st.seats[me];
-    if (!meInfo || meInfo.autoPlay) return false;
+    if (!meInfo || meInfo.autoPlay || meInfo.autoPlayOnce) return false;
     const hand = st.myHand || [];
     if (hand.length < 2) return false;
     const suit = C.suitOf(hand[0]);
@@ -1448,7 +1605,7 @@
     if (st.currentTurn !== me) return false;
     if (st.leadCards && st.leadCards.length > 0) return false;
     const meInfo = st.seats && st.seats[me];
-    if (!meInfo || meInfo.autoPlay) return false;
+    if (!meInfo || meInfo.autoPlay || meInfo.autoPlayOnce) return false;
     const c2s = (st.myHand || []).filter((c) => c.alias === "2C");
     return c2s.length === 1;
   }
@@ -1539,7 +1696,12 @@
       if (s) {
         avt.classList.remove("empty");
         avt.style.backgroundImage = `url('/static/assets/Avatars/avatar${String(s.avatar).padStart(2, "0")}.png')`;
-        nm.textContent = s.autoPlay ? `${s.name} [${lang === "zh" ? "托管" : "AUTO"}]` : s.name;
+        const aMode = getDhAutoMode(s);
+        nm.textContent = aMode === "always"
+          ? `${s.name} [${lang === "zh" ? "托管" : "AUTO"}]`
+          : aMode === "once"
+            ? `${s.name} [${lang === "zh" ? "本轮托管" : "1×AUTO"}]`
+            : s.name;
         nm.classList.remove("hidden");
         btn.classList.add("hidden");
       } else {
@@ -1579,7 +1741,12 @@
         avt.classList.remove("empty");
         avt.classList.toggle("disconnected", !s.connected);
         avt.style.backgroundImage = `url('/static/assets/Avatars/avatar${String(s.avatar).padStart(2, "0")}.png')`;
-        nm.textContent = s.autoPlay ? `${s.name} [${lang === "zh" ? "托管" : "AUTO"}]` : s.name;
+        const aMode = getDhAutoMode(s);
+        nm.textContent = aMode === "always"
+          ? `${s.name} [${lang === "zh" ? "托管" : "AUTO"}]`
+          : aMode === "once"
+            ? `${s.name} [${lang === "zh" ? "本轮托管" : "1×AUTO"}]`
+            : s.name;
       } else {
         tscore.innerHTML = `${t.totalScore}<span class="num">0</span>`;
         avt.classList.add("empty");
@@ -2014,13 +2181,78 @@
       sessionStorage.setItem("dh_player_name", myName);
     }
   }
+  let dhAutoHoverTimer = null;
+  function clearDhAutoHoverTimer() {
+    if (dhAutoHoverTimer !== null) {
+      clearTimeout(dhAutoHoverTimer);
+      dhAutoHoverTimer = null;
+    }
+  }
+  function openDhAutoMenuIfOff() {
+    clearDhAutoHoverTimer();
+    const me = state.yourSeat !== null ? state.seats[state.yourSeat] : null;
+    if (!me || !dhAutoMenu) return;
+    if (getDhAutoMode(me) === "off") {
+      dhAutoMenu.classList.remove("hidden");
+    }
+  }
+  function scheduleCloseDhAutoMenu() {
+    clearDhAutoHoverTimer();
+    dhAutoHoverTimer = setTimeout(() => {
+      dhAutoHoverTimer = null;
+      if (dhAutoMenu) dhAutoMenu.classList.add("hidden");
+    }, 120);
+  }
+  if (dhAutoWrap) {
+    dhAutoWrap.addEventListener("mouseenter", openDhAutoMenuIfOff);
+    dhAutoWrap.addEventListener("mouseleave", scheduleCloseDhAutoMenu);
+  }
   if (dhAutoBtn) {
-    dhAutoBtn.addEventListener("click", () => {
+    dhAutoBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       const me = state.yourSeat !== null ? state.seats[state.yourSeat] : null;
       if (!me) return;
-      sendAction("SET_AUTO", { enabled: !me.autoPlay });
+      const mode = getDhAutoMode(me);
+      if (mode !== "off") {
+        clearDhAutoHoverTimer();
+        if (dhAutoMenu) dhAutoMenu.classList.add("hidden");
+        sendAction("SET_AUTO", { enabled: false, mode: "off" });
+      } else {
+        openDhAutoMenuIfOff();
+      }
     });
   }
+  if (dhAutoOnceBtn) {
+    dhAutoOnceBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      clearDhAutoHoverTimer();
+      if (dhAutoMenu) dhAutoMenu.classList.add("hidden");
+      const me = state.yourSeat !== null ? state.seats[state.yourSeat] : null;
+      if (me && me.autoPlayMode === undefined) {
+        window.alert(lang === "zh" ? "当前服务端版本较旧，请先重启服务端以启用「托管本轮」。" : "Please restart the server to enable Auto This Turn.");
+        return;
+      }
+      sendAction("SET_AUTO", { enabled: false, mode: "once" });
+    });
+  }
+  if (dhAutoAlwaysBtn) {
+    dhAutoAlwaysBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      clearDhAutoHoverTimer();
+      if (dhAutoMenu) dhAutoMenu.classList.add("hidden");
+      sendAction("SET_AUTO", { enabled: true, mode: "always" });
+    });
+  }
+  document.addEventListener("click", (ev) => {
+    if (dhAutoMenu && dhAutoWrap && !dhAutoWrap.contains(ev.target)) {
+      dhAutoMenu.classList.add("hidden");
+    }
+  });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && dhAutoMenu) {
+      dhAutoMenu.classList.add("hidden");
+    }
+  });
   const godBadge = $("god-badge");
   const godPanel = $("god-panel");
   const godHeader = $("god-panel-header");

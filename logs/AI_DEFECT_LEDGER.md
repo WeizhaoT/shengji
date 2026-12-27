@@ -490,6 +490,47 @@
 
 ---
 
+### AI-24：升级 — 非 4 号位主牌误将王牌判定为“过杀”剪枝（`Bot5` 持有 `BJ+JC+TC+7C+7C` 弃用 `BJ` 出 `JC`）
+- **时间**：2026-12-26 13:42 (PST)
+- **对应日志文件**：`shengji_p23366_20261226.jsonl` / `frameId=5`, `trickIndex=10`（`5:2`, `C/2`, 庄家 `3:养猪人`, 对家 `1:Bot5`）
+- **原始反馈**：主上有大王+JT77、前面两家打出 15 分时，Bot5 不出大王，出 J。
+- **关键牌面（从 JSONL 摘录）**：`T10 L3 W2 | S3:5C | S0:TC | S1:JC | S2:KC`（`S2` 得 25 分，闲家总分 `45 → 70`）。此前仍有 12 张比 `JC` 大的未见主牌（`BJ×1, SJ×2, 2C×1, 2S×1, 2H×2, 2D×2, AC×1, KC×2`），按剩余 48 张未知牌计算四家压死 `JC` 概率 `99.21%`（不计 Bot5 其余 9 张副牌亦有 `97.83%`），而三家出 `BJ` 100% 必赢。
+- **根因**：`web/shengji_ai.py` `_sj_follow_candidates_v2()`（被 `v3`–`v7` 共用）中的 `AI-05` 过杀剪枝写了 `elif ls == "TRUMP" and not win_cards[0].is_joker: overkill_ids = {c.card_id for c in win_cards[1:] if c.is_joker}`，在三家（`is_last == False`）时错误将 `BJ` 剪出候选列表，导致搜索只能比较 `JC` 与 `7C`。
+- **修复与验证**：删除 `elif ls == "TRUMP" ...` 分支，仅在四家（`is_last == True`）时剪枝 `win_cards[1:]`（`v1`–`v7` 全部同步生效）。修复后重放 `frameId=5 T10`（5 组随机副牌），`BJ` 进入候选并在 5/5 组采样下均被 `v6` 选中（领先次优 `+0.28 ~ +1.05` 级）。
+- **状态**：**已修复**
+
+---
+
+### AI-25：拱猪牵羊 — 双张跟牌候选硬截断（`18` 个）且缺失防送羊（`JD`）保护（`frameId=6 trk=3`）
+- **时间**：2026-12-26 14:25 (PST)
+- **对应日志文件**：`double_hearts_p23366_20261226.jsonl` / `frameId=6`, `trickIndex=3`
+- **关键牌面**：`L=1 W=1 | S1:QD QD | S2:9D TD | S3:7D 7D | S0:3D JD`（`S0:Bot2` 亮 `TC, TCx, JD`，手握 10 张方片 `2D 3D 4D 5D 6D 9D TD JD KD AD` 且 4 号位必输给 `QD QD`，却垫出 `3D JD` 直接把 `JD` 送给 `S1`）。
+- **根因**：
+  1. `web/advanced_ai.py` `_dh_distinct_legal_plays()` 在 `len(lead) == 2` 时按手牌顺序硬截断 `len(plays) >= 18`，10 张方片（`C(10,2)=45`）会丢弃 27 种组合（如 `KD AD`、`9D TD`、`5D 6D`；若降序排列甚至会截掉全部低张安全组合）。
+  2. `bonus_fn()` 仅对 `len(room.lead_cards) == 1` 加防错垫保护，双张跟牌直接返回 `0.0`；前中期 `max_horizon=12` 截断导致 rollout 噪声足以让必输 `JD` 被误选（`seed=4` 与 `pre_ai13` 均复现选出 `['2D', 'JD']`）。
+- **修复与验证**：重做 `_dh_distinct_legal_plays()` 双张跟牌候选聚类（同花色优先保留全部对子 + 安全非得分组合全区间均匀采样 + 特殊牌代表组合；缺门/半缺门优先保留垫猪/安全牌）；为 `bonus_fn()` 新增 `len(lead) == 2` 且必输（`ws != seat`）时的防送 `JD` 强惩罚（`-(1.4 * |val| + 40)`）与合理垫 `QS` 加分。
+- **状态**：**已修复**
+
+---
+
+### AI-26：拱猪牵羊 — 梅花 10（`TC`）估值过低，前期盲目收加倍器（`frameId=16 trk=2`）
+- **时间**：2026-12-26 15:13 (PST)
+- **对应日志文件**：`double_hearts_p23366_20261226.jsonl` / `frameId=16`, `trickIndex=2`
+- **原始反馈**：AI 对梅花 10 加倍器估值过低，前期乐意收入加倍器，低估未来获得大量负分的可能。
+- **关键牌面（从 JSONL 摘录）**：`L=0 W=3 | S0:JC | S1:TC(已亮牌, exp=1) | S2:8C | S3(Bot1):QC`（`Bot1` 主动收下 1.8× 亮牌 `TC`，终局 `frameScores=[200, -432, 0, -648]`，`Bot1` 基础分 `-360 × 1.8 = -648`）。
+- **根因**：
+  1. `ai_dh_play()` 默认 `max_horizon=12` 提前截断 rollout，未打满 26 墩时仍给“只拿到 `TC` 尚未吃分（`ntc[i] == 0`）”的手牌发放免费正分 `etcs[i]`（`+50/+100/+200`）。
+  2. `_dh_tc_marginal_value()` 与 `_dh_i_tc_marg()` 在 `w_ntc <= 0` 时仅扣 `-12.0 * (1 + tc_exp)`，严重低估 2 副牌拱猪非 `TC` 负分池（总计 `-400`，人均 `-100`）带来的倍率放大风险。
+- **修复与验证**（[advanced_ai.py](../advanced_ai.py)）：
+  1. `ai_dh_play()` 默认 `max_horizon` 从 `12` 改为 **`26`**（完整推演至终局）。
+  2. 终局计分新增 `finished = not hands[ldr]` 判断：仅当确实打完 26 墩且 `ntc[i] == 0` 时才结算 `etcs[i]`；若提前截断（`not finished`）且 `tcc[i] > 0`，按 `-90.0 * v_scale * (tce[i] * mult_exp + tcc[i] * mult_get)` 计罚。
+  3. `_dh_tc_marginal_value()` 与 `_dh_i_tc_marg()` 在 `w_ntc <= 0` 时统一改为 `-90.0 * v_scale * (new_mult - old_mult)`（`v_scale=1.0, mult_exp=mult_get=0.4` 时：未亮 `-36.0`、单亮 `-72.0`、双亮 `-108.0`）。
+  - 验证：`TC_MARG_PARITY_OK`（Python/整数版一致）；回放 `F16 T02` 修复前（`h=12`）`QC` `+65.1`（均分 `+101.0`）居首，修复后 `h=26` **8/8 种子避开 `QC`**（选 `8C/7C`，均耗 `107.3ms` vs 旧 `72.8ms`），若仍用 `h=12` 仍有 `1/8` 种子误选 `QC`，`h=6` 提前截断测试同样避开 `QC`（选 `8C`）。
+  - 120 局配对基准（`20 deals × 6 seatings`, `num_worlds=16`, `277.7s`, 对比冻结 `dh_000_v1`）：新版 `AI-25 + TC fix + h=26` 均分 **`-99.32`** vs `dh_000_v1` **`-127.21`**，配对差值 **`+27.89 ± 48.21 (t=+1.13)`**（正向改善，无回归；20 副样本方差较大未达 `t>=1.8`）。
+- **状态**：**已修复**
+
+---
+
 ## 未来复核新增记录模板
 
 ```markdown

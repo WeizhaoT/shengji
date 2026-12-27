@@ -1064,12 +1064,11 @@ def _sj_follow_candidates_v2(room: ShengjiRoom, seat: int) -> List[List[SCard]]:
             win_ids = {c.card_id for c in win_cards}
             block_losing_pts = prune_point_gifts and bool(zero_pts)
             # Strict overkill pruning (AI-05) & losing high-control pruning (AI-11):
+            # AI-24: only prune higher winners on seat 4 (is_last); before seat 4, a higher trump/joker
+            # is NOT overkill when opponents behind can still beat win_cards[0] (e.g. BJ over JC).
             overkill_ids: Set[int] = set()
-            if opp_winning and win_cards:
-                if is_last:
-                    overkill_ids = {c.card_id for c in win_cards[1:]}
-                elif ls == "TRUMP" and not win_cards[0].is_joker:
-                    overkill_ids = {c.card_id for c in win_cards[1:] if c.is_joker}
+            if opp_winning and win_cards and is_last:
+                overkill_ids = {c.card_id for c in win_cards[1:]}
             if opp_winning:
                 alias_cnt: Dict[str, int] = {}
                 for hc in in_suit:

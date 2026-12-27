@@ -307,7 +307,7 @@ def round_result(trick_plays: Sequence[Sequence[Card]], leader_seat: int) -> int
             if lead_play[0].suit == lead_play[1].suit and all(
                 all(c.suit != lead_play[0].suit for c in play) for play in trick_plays[1:]
             ):
-                return leader_seat % num_players
+                return leader_seat % 4
             raise ValueError("Leading 2 cards must be a pair")
         best_is_pair = True
         non_diamond = lead_suit != "D"
@@ -325,7 +325,7 @@ def round_result(trick_plays: Sequence[Sequence[Card]], leader_seat: int) -> int
                 best_is_pair = cur_is_pair
     elif lead_len > 2:
         # Mono-suit sweep lead: all followers are provably void in lead_suit, so leader always wins.
-        return leader_seat % num_players
+        return leader_seat % 4
 
     return (leader_seat + winner_offset) % 4
 
@@ -455,6 +455,7 @@ class SeatInfo:
     total_score: int = 0
     last_frame_score: int = 0
     auto_play: bool = False
+    auto_play_once: bool = False
     timeout_streak: int = 0
 
 
@@ -494,6 +495,7 @@ class DoubleHeartsRoom:
         self.current_turn: int = 0
         self.current_trick: List[Tuple[int, List[Card]]] = []
         self.last_trick: Dict[int, List[dict]] = {}
+        self.last_trick_winner: Optional[int] = None
         self.trick_history: List[dict] = []
         self.seat_voids: List[set] = [set(), set(), set(), set()]
         self.trade_sent_record: Dict[int, Tuple[int, List[str]]] = {}
@@ -656,6 +658,7 @@ class DoubleHeartsRoom:
         self.turn_seq = 0
         self.current_trick = []
         self.last_trick = {}
+        self.last_trick_winner = None
         self.trick_history: List[dict] = []
         self.seat_voids: List[set] = [set(), set(), set(), set()]
         self.trade_sent_record: Dict[int, Tuple[int, List[str]]] = {}
@@ -673,6 +676,7 @@ class DoubleHeartsRoom:
                 s.exposed_cards = []
                 s.trade_out = None
                 s.has_shown = False
+                s.auto_play_once = False
 
     def _record_action(self, action_id: Optional[str]) -> bool:
         """Returns True if action_id is new (not a duplicate)."""
@@ -942,11 +946,21 @@ class DoubleHeartsRoom:
         self._bump()
         return self.leader
 
-    def set_auto_play(self, seat: int, enabled: bool) -> bool:
+    def set_auto_play(self, seat: int, enabled: bool, mode: Optional[str] = None) -> bool:
         info = self.seats[seat]
         if info is None:
             return False
-        info.auto_play = bool(enabled)
+        if mode is None:
+            mode = "always" if enabled else "off"
+        if mode == "once":
+            info.auto_play = False
+            info.auto_play_once = True
+        elif mode == "always":
+            info.auto_play = True
+            info.auto_play_once = False
+        else:
+            info.auto_play = False
+            info.auto_play_once = False
         info.timeout_streak = 0
         self._bump()
         return True
@@ -1009,6 +1023,7 @@ class DoubleHeartsRoom:
         # Remove from hand
         if not is_auto:
             info.timeout_streak = 0
+            info.auto_play_once = False
         drawn_ids = {c.card_id for c in drawn}
         info.hand = [c for c in info.hand if c.card_id not in drawn_ids]
         self.current_trick.append((seat, drawn))
@@ -1066,6 +1081,7 @@ class DoubleHeartsRoom:
         winner_info.assets.extend(scored_won)
 
         self.last_trick = history
+        self.last_trick_winner = winner
         self.current_trick = []
         self.lead_cards = []
         self.first_round = False
@@ -1110,11 +1126,20 @@ class DoubleHeartsRoom:
         for s in self.seats:
             if s is not None:
                 s.ready = False
+                s.auto_play_once = False
         self._bump()
         return {
             "frameScores": frame_scores,
             "totalScores": total_scores,
         }
+
+    def current_trick_winner(self) -> Optional[int]:
+        if not self.current_trick:
+            return None
+        if len(self.current_trick) == 1:
+            return self.current_trick[0][0]
+        plays_only = [cards for _, cards in self.current_trick]
+        return round_result(plays_only, self.current_trick[0][0])
 
     def snapshot_for_seat(self, viewer_seat: Optional[int], reveal_all: bool = False) -> dict:
         """Build a complete, authoritative, private-hand-safe state snapshot for a client.
@@ -1142,6 +1167,8 @@ class DoubleHeartsRoom:
                     "tradeSubmitted": s.trade_out is not None,
                     "hasShown": s.has_shown,
                     "autoPlay": s.auto_play,
+                    "autoPlayOnce": s.auto_play_once,
+                    "autoPlayMode": "always" if s.auto_play else ("once" if s.auto_play_once else "off"),
                     "timeoutStreak": s.timeout_streak,
                 }
                 if reveal_all:
@@ -1181,9 +1208,11 @@ class DoubleHeartsRoom:
             "leader": self.leader,
             "currentTurn": self.current_turn,
             "currentTrick": current_trick_out,
+            "currentTrickWinner": self.current_trick_winner(),
             "leadCards": [c.to_dict() for c in self.lead_cards],
             "seatVoids": [sorted(v) for v in self.seat_voids],
             "lastTrick": {str(k): v for k, v in self.last_trick.items()},
+            "lastTrickWinner": self.last_trick_winner,
             "showScoreboard": self.show_scoreboard,
             "lastFrameScores": list(self.last_frame_scores),
             **({"lastInitialHands": [list(h) for h in self.initial_hands]} if self.show_scoreboard else {}),

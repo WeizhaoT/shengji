@@ -484,9 +484,58 @@ body.mode-game {
   margin-left: 2px;
 }
 .p-badge.auto { background: #38bdf8; color: #082f49; }
+.p-badge.auto-once { background: #7dd3fc; color: #082f49; }
+.auto-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.auto-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  min-width: 112px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+.auto-menu::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 10px;
+}
+.auto-menu-opt {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+}
+.auto-menu-opt:hover {
+  background: rgba(250, 204, 21, 0.26);
+  border-color: rgba(250, 204, 21, 0.72);
+}
 .act-btn.auto-active {
   background: linear-gradient(135deg, #eab308, #ca8a04);
   color: #111827;
+}
+.act-btn.auto-once-active {
+  background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+  color: #082f49;
 }
 .self-timer-row {
   display: flex;
@@ -517,6 +566,11 @@ body.mode-game {
   border-color: #fca5a5;
   color: #fff;
 }
+.timer-pill.infinite,
+.turn-timer-spot.infinite {
+  border-color: rgba(148, 163, 184, 0.78);
+  color: #e2e8f0;
+}
 .turn-timer-spot {
   position: absolute;
 }
@@ -534,6 +588,11 @@ body.mode-game {
   right: 30px;
   top: 50%;
   transform: translateY(-50%);
+}
+.ttimer-south {
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 .team-members {
   display: flex;
@@ -908,6 +967,7 @@ body.mode-game {
 .tslot-east  { right: 6px; top: 50%; transform: translateY(-50%); }
 
 .trick-cards {
+  position: relative;
   display: flex;
   align-items: center;
 }
@@ -917,7 +977,8 @@ body.mode-game {
   margin-left: calc(var(--card-w) * -0.58);
   isolation: isolate;
 }
-.trick-card-wrap:first-child { margin-left: 0; }
+.trick-card-wrap:first-child,
+.trick-card-wrap:first-of-type { margin-left: 0; }
 .trick-card-wrap img {
   position: relative;
   z-index: 1;
@@ -942,6 +1003,25 @@ body.mode-game {
 }
 .trick-cards.winner-highlight img {
   box-shadow: 0 0 0 2px var(--gold), 0 0 14px rgba(250, 204, 21, 0.8);
+}
+
+.trick-win-badge {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid var(--gold);
+  color: #fde047;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
 }
 
 #throw-fail-banner {
@@ -1035,20 +1115,31 @@ body.mode-game {
   box-shadow: 0 0 0 3px var(--gold), 0 0 14px rgba(250, 204, 21, 0.5);
 }
 
-#action-bar {
-  flex: 1 1 auto;
+#self-left {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+  justify-content: flex-start;
+  gap: clamp(6px, 0.9vw, 10px);
+}
+
+#action-center {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
 #action-hint {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   color: #fde68a;
-  margin-right: auto;
+  line-height: 1.25;
 }
 
 #call-helpers {
@@ -1061,6 +1152,7 @@ body.mode-game {
 #call-btn-group {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -1129,8 +1221,11 @@ body.mode-game {
 }
 
 #action-buttons {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 7px;
 }
 
@@ -1161,6 +1256,11 @@ body.mode-game {
   min-height: calc(var(--card-h) + 20px);
   padding: 16px 6px 2px;
   overflow: hidden;
+  touch-action: none;
+}
+
+.hand-card.drag-hit img {
+  box-shadow: 0 0 0 2px #38bdf8, 0 4px 12px rgba(56, 189, 248, 0.55);
 }
 
 .hand-card {

@@ -94,11 +94,13 @@ body.mode-game {
   cursor: pointer;
 }
 
-.dh-hud-btn {
+.dh-auto-wrap {
   position: absolute;
   top: 12px;
   right: 68px;
   z-index: 1500;
+}
+.dh-hud-btn {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(15, 23, 42, 0.72);
   color: #f1f5f9;
@@ -107,35 +109,81 @@ body.mode-game {
   padding: 6px 14px;
   border-radius: 8px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .dh-hud-btn.active {
   background: #eab308;
   color: #111827;
   border-color: #fde047;
 }
-.dh-timer-pill {
+.dh-hud-btn.once-active {
+  background: #38bdf8;
+  color: #082f49;
+  border-color: #bae6fd;
+}
+.dh-auto-menu {
   position: absolute;
-  top: 50px;
-  right: 68px;
-  max-width: 196px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  min-width: 112px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.dh-auto-menu::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 10px;
+}
+.dh-auto-opt {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
   white-space: nowrap;
-  z-index: 1500;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(250, 204, 21, 0.65);
+  text-align: center;
+}
+.dh-auto-opt:hover {
+  background: rgba(250, 204, 21, 0.26);
+  border-color: rgba(250, 204, 21, 0.72);
+}
+.dh-turn-timer {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  white-space: nowrap;
+  background: rgba(15, 23, 42, 0.88);
+  border: 2px solid rgba(250, 204, 21, 0.82);
   color: #fde047;
   font-family: var(--mono-font);
-  font-size: 14px;
-  font-weight: 800;
-  padding: 4px 12px;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.1;
+  padding: 5px 14px;
   border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.48);
   pointer-events: none;
 }
-.dh-timer-pill.urgent {
-  background: rgba(185, 28, 28, 0.9);
+.dh-turn-timer.urgent {
+  background: rgba(185, 28, 28, 0.94);
   border-color: #fca5a5;
   color: #fff;
+}
+.dh-turn-timer.infinite {
+  border-color: rgba(148, 163, 184, 0.78);
+  color: #e2e8f0;
 }
 
 .lang-btn.active {
@@ -792,11 +840,11 @@ body.lang-en .legend-lbl {
   color: var(--heart-color) !important;
 }
 
-/* HandPanel (700x200) */
+/* HandPanel (720x210; hand cards +20% -> 114x156) */
 #hand-panel {
   position: absolute;
-  width: 700px;
-  height: 200px;
+  width: 720px;
+  height: 210px;
   z-index: 40;
 }
 
@@ -804,7 +852,7 @@ body.lang-en .legend-lbl {
   position: absolute;
   left: 0;
   top: 0;
-  width: 700px;
+  width: 720px;
   height: 30px;
 }
 
@@ -833,12 +881,12 @@ body.lang-en .legend-lbl {
 }
 
 #mid-btn {
-  left: 280px;
+  left: 290px;
   width: 140px;
 }
 
 #last-round-btn {
-  left: 550px;
+  left: 570px;
   width: 150px;
 }
 
@@ -846,15 +894,41 @@ body.lang-en .legend-lbl {
   position: absolute;
   left: 0;
   top: 30px;
-  width: 700px;
-  height: 170px;
+  width: 720px;
+  height: 180px;
+  touch-action: none;
 }
 
-/* MaskedCard (95x130) */
+.card-hand.drag-hit .card-img {
+  box-shadow: 0 0 0 2px #facc15, 0 4px 12px rgba(250, 204, 21, 0.55);
+}
+
+.card.trick-winner .card-img {
+  box-shadow: 0 0 0 2px #facc15, 0 0 14px rgba(250, 204, 21, 0.85);
+  border-radius: 5px;
+}
+
+.trick-win-badge {
+  position: absolute;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid #facc15;
+  color: #fde047;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+/* MaskedCard (114x156, unified across hand and table) */
 .card {
   position: absolute;
-  width: 95px;
-  height: 130px;
+  width: 114px;
+  height: 156px;
   transition: top 0.09s ease-out;
 }
 
@@ -870,18 +944,18 @@ body.lang-en .legend-lbl {
   position: absolute;
   left: 0;
   top: 0;
-  width: 95px;
-  height: 130px;
+  width: 114px;
+  height: 156px;
   display: block;
   pointer-events: none;
 }
 
 .card-effect {
   position: absolute;
-  left: 4px;
-  top: 90px;
-  width: 18px;
-  height: 34px;
+  left: 5px;
+  top: 108px;
+  width: 22px;
+  height: 41px;
   pointer-events: none;
 }
 
@@ -889,8 +963,8 @@ body.lang-en .legend-lbl {
   position: absolute;
   left: 0;
   top: 0;
-  width: 95px;
-  height: 130px;
+  width: 114px;
+  height: 156px;
   background: rgba(0, 0, 0, 0.294); /* alpha 75/255 matching MaskedCard.dark */
   border-radius: 5px;
   pointer-events: none;
@@ -1043,7 +1117,7 @@ body.lang-en .legend-lbl {
   background: rgba(5, 14, 18, 0.78);
   backdrop-filter: blur(4px);
   display: grid;
-  grid-template-columns: minmax(175px, 1fr) auto minmax(175px, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 40vw, 480px) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   align-items: center;
   justify-items: center;
@@ -1080,7 +1154,9 @@ body.lang-en .legend-lbl {
 .dh-end-center-spacer {
   grid-column: 2;
   grid-row: 2;
-  width: min(500px, 46%);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   background: linear-gradient(160deg, #e7e5c8, #d4d1b0);
   border: 2px solid #9ca38c;
   border-radius: 12px;
@@ -1093,12 +1169,22 @@ body.lang-en .legend-lbl {
 .dh-end-sb-table { display: flex; flex-direction: column; gap: 5px; font-size: 14px; font-weight: 700; }
 .dh-end-sb-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 78px 88px;
+  grid-template-columns: minmax(90px, 1fr) 72px 84px;
   align-items: center;
-  gap: 10px;
-  padding: 5px 12px;
+  gap: 8px;
+  padding: 5px 10px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.45);
+}
+.dh-end-sb-row.dh-end-sb-head {
+  background: transparent;
+  padding: 0 10px 2px;
+  font-size: 12px;
+  font-weight: 800;
+  opacity: 0.72;
+}
+.dh-end-sb-head .dh-end-sb-num {
+  font-family: var(--ui-font);
 }
 .dh-end-sb-name {
   text-align: left;

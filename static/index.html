@@ -106,8 +106,13 @@
 
       <!-- Top-right Speaker (60x60) -->
       <button type="button" id="speaker-btn" class="bg-rect bg-gray" aria-label="Toggle Sound">🔊</button>
-      <button type="button" id="dh-auto-btn" class="dh-hud-btn">托管</button>
-      <div id="dh-timer-pill" class="dh-timer-pill hidden">⏱ 0s</div>
+      <div id="dh-auto-wrap" class="dh-auto-wrap">
+        <button type="button" id="dh-auto-btn" class="dh-hud-btn">托管</button>
+        <div id="dh-auto-menu" class="dh-auto-menu hidden" role="menu">
+          <button type="button" id="dh-auto-once-btn" class="dh-auto-opt" role="menuitem">托管本轮</button>
+          <button type="button" id="dh-auto-always-btn" class="dh-auto-opt" role="menuitem">长期托管</button>
+        </div>
+      </div>
       <div id="dh-end-hands" class="hidden">
         <div id="dh-end-north" class="dh-end-edge dh-end-top"></div>
         <div id="dh-end-west" class="dh-end-edge dh-end-side left"></div>
@@ -161,6 +166,12 @@
           <div class="sec-text hidden"></div>
         </div>
 
+        <!-- Per-seat turn timers on the table near the waited player -->
+        <div class="dh-turn-timer hidden" id="dh-timer-0">⏱ 0s</div>
+        <div class="dh-turn-timer hidden" id="dh-timer-1">⏱ 0s</div>
+        <div class="dh-turn-timer hidden" id="dh-timer-2">⏱ 0s</div>
+        <div class="dh-turn-timer hidden" id="dh-timer-3">⏱ 0s</div>
+
         <!-- Trade Arrows container (populated dynamically for gap 1,2,3 x seat 0..3) -->
         <div id="arrows-layer"></div>
 
@@ -198,6 +209,8 @@
   <script src="/static/js/i18n.js"></script>
   <script src="/static/js/card.js"></script>
   <script src="/static/js/audio.js"></script>
+  <script src="/static/js/drag_select.js"></script>
+  <script src="/static/js/bot_names.js"></script>
   <script src="/static/js/app.js"></script>
 </body>
 </html>
