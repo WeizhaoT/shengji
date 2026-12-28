@@ -1,0 +1,4 @@
+# Frozen champions are verified by SHA-256: a checkout on Windows must not change line endings.
+* text=auto eol=lf
+*.npz binary
+*.png binary

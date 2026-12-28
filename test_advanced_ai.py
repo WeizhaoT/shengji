@@ -212,6 +212,13 @@ def test_dh_strategies_and_fairness() -> None:
     for alias in ("JD", "QS", "5H", "AH"):
         assert advanced_ai._DH_I_R1_BAN[advanced_ai._dh_card_code(Card(0, alias[0], alias[1], 0))], alias
 
+    # The opener may lead one 2C or both
+    opener = _make_dh_room(seed=7, num_decks=2)
+    opener.lead_cards, opener.first_round = [], True
+    opener.seats[0].hand = [Card(1, "2", "C", 0), Card(2, "2", "C", 0), Card(3, "4", "C", 0), Card(4, "A", "S", 0)]
+    leads = [[c.alias for c in p] for p in advanced_ai._dh_distinct_legal_plays(opener, 0)]
+    assert sorted(leads) == [["2C"], ["2C", "2C"]], f"opening leads {leads}"
+
     # 4. Fairness check: swapping opponents' hidden cards doesn't affect seat 0's sampled worlds
     room.trade_sent_record = {}
     room.seats[0].hand = [Card(1, "A", "S", 0), Card(2, "3", "C", 0), Card(3, "4", "C", 0)]

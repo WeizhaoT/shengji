@@ -906,7 +906,7 @@ def _dh_distinct_legal_plays(room: DoubleHeartsRoom, seat: int) -> List[List[Car
             if validate_play(hand, [c], lead, room.first_round) == ERR_NORMAL:
                 seen.add(key)
                 plays.append([c])
-    if (not lead and not room.first_round) or len(lead) == 2:
+    if not lead or len(lead) == 2:  # the opener may also lead a pair of 2C
         # Prioritize pairs and distinct combinations
         by_a: Dict[str, List[Card]] = {}
         for c in hand:
@@ -1366,8 +1366,6 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_hori
     """Risk-aware determinized evaluation for DoubleHearts using compact int rollouts."""
     plays = _dh_distinct_legal_plays(room, seat)
     if len(plays) == 1:
-        return [c.card_id for c in plays[0]]
-    if not room.lead_cards and room.first_round:
         return [c.card_id for c in plays[0]]
 
     worlds = _dh_sample_worlds(room, seat, num_worlds=num_worlds)

@@ -1,0 +1,224 @@
+"""Checks of the training package. The torch tests are skipped when torch is not installed."""
+import json
+import math
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import vector_encoder as ve
+from training import env, evaluate, selfplay, stats
+from training.runtime import NetAgent, NumpyNet, blank_unused
+
+try:
+    import torch
+    from training import model, train
+except ImportError:
+    torch = None
+
+
+def _shard(game, folder, frames=6, seed=1):
+    """A small shard, produced in this process by the real worker."""
+    args = type("A", (), dict(
+        seed=seed, actors=["auto"], rollout="auto", others=None, minutes=5, frames=frames, game=game, decks=2, eps=0.1, rate=0.3,
+        actions=5, shard=10 ** 6, out=str(folder)))()
+    selfplay._worker(0, args)
+    return sorted(Path(folder).glob("*.npz"))
+
+
+class TestStatistics(unittest.TestCase):
+    def test_t_quantiles(self):
+        for p, df, want in ((0.975, 20, 2.0860), (0.95, 60, 1.6706), (0.995, 30, 2.7500)):
+            self.assertAlmostEqual(stats.t_quantile(p, df), want, delta=0.003)
+
+    def test_interval_coverage_and_false_positive_rate(self):
+        rng = np.random.default_rng(3)
+        covered = rejected = 0
+        for _ in range(400):
+            x = rng.standard_t(4, size=60)  # heavy tails, true mean 0
+            _, _, lo, hi = stats.mean_ci(x, 0.10)
+            covered += lo < 0 < hi
+            rejected += stats.sign_flip_p(x, reps=1000) < 0.05
+        self.assertGreater(covered / 400, 0.85)
+        self.assertLess(rejected / 400, 0.09)
+
+    def test_sample_size(self):
+        self.assertEqual(stats.deals_needed(100, 10), math.ceil((1.644854 + 0.841621) ** 2 * 100))
+
+    def test_final_error_budget(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger, total = Path(d) / "l.jsonl", 0.0
+            for _ in range(50):
+                total += evaluate.final_alpha("dh", ledger)
+                with ledger.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"game": "dh"}) + "\n")
+            self.assertLess(total, 0.05)
+            self.assertAlmostEqual(evaluate.final_alpha("sj", ledger), 0.05 * 6 / math.pi ** 2)
+
+
+class TestEnvironment(unittest.TestCase):
+    def test_equal_agents_tie_on_every_deal(self):
+        for game in env.GAMES:
+            for seed in range(4):
+                r = evaluate.play_deal((game, env.SEED_DEV + seed, 2, "auto", "auto"))
+                if "void" not in r:
+                    self.assertAlmostEqual(sum(r["margins"]), 0.0, places=6)
+
+    def test_deal_depends_only_on_the_seed(self):
+        for game in env.GAMES:
+            a, b, c = (env.new_room(game, s) for s in (5, 5, 6))
+            for r in (a, b, c):
+                env.prepare(r, [env.make_agent("auto")] * 4)
+            hands = [[sorted(x.alias for x in s.hand) for s in r.seats] for r in (a, b, c)]
+            self.assertEqual(hands[0], hands[1])
+            self.assertNotEqual(hands[0], hands[2])
+
+    def test_saved_agents(self):
+        agent = env.make_agent("@dh_champion")
+        room = env.new_room("dh", 3)
+        env.prepare(room, [agent] * 4)
+        self.assertTrue(agent.play(room, room.current_turn))
+        self.assertIn("sha256:", evaluate.fingerprint("@dh_champion"))
+
+    def test_branches_do_not_touch_the_original(self):
+        for game in env.GAMES:
+            room, auto = env.new_room(game, 11), [env.make_agent("auto")] * 4
+            if not env.prepare(room, auto):
+                continue
+            before = [[c.card_id for c in s.hand] for s in room.seats]
+            env.play_out(env.clone_room(room), auto)
+            self.assertEqual(before, [[c.card_id for c in s.hand] for s in room.seats])
+            self.assertEqual(room.phase.value, "PLAYING")
+
+
+@unittest.skipIf(torch is None, "torch is not installed")
+class TestNetwork(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.data, cls.net, cls.path = {}, {}, {}
+        for game in env.GAMES:
+            folder = Path(cls.tmp.name) / game
+            folder.mkdir()
+            raw = train.load(_shard(game, folder), game)
+            cls.data[game] = train.to_device(raw, np.arange(len(raw["X"])), "cpu")
+            torch.manual_seed(0)
+            net = model.CardNet(game, "S", 0.0).eval()
+            full = train.batch(cls.data[game], torch.arange(len(raw["X"])))
+            model.fit_scaling(net, full)
+            torch.nn.init.normal_(net.belief.weight, std=0.02)
+            cls.net[game], cls.path[game] = net, str(folder / "net.npz")
+            net.export(cls.path[game])
+            big = model.make_net(game, "T1", 0.0).eval()
+            model.fit_scaling(big, full)
+            torch.nn.init.normal_(big.belief.weight, std=0.02)
+            cls.net[game + "T"], cls.path[game + "T"] = big, str(folder / "big.npz")
+            big.export(cls.path[game + "T"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_prior_never_excludes_the_truth(self):
+        for game in env.GAMES:
+            b = train.batch(self.data[game], torch.arange(len(self.data[game]["X"])))
+            target, live = model.belief_target(b["Y"])
+            prior = model.prior_logits(b)
+            self.assertGreater(prior.gather(2, target[..., None])[..., 0][live].min().item(), -1e3)
+            sums = prior[live].exp().sum(1)
+            self.assertTrue(torch.allclose(sums, torch.ones_like(sums), atol=1e-4))
+
+    def test_numpy_matches_torch(self):
+        for game in env.GAMES:
+            room, agents = env.new_room(game, 21), [env.make_agent("auto")] * 4
+            if not env.prepare(room, agents):
+                continue
+            fresh, cached, seen = NumpyNet(self.path[game]), NumpyNet(self.path[game]), 0
+            big = NumpyNet(self.path[game + "T"])
+            while room.phase.value == "PLAYING":
+                s, cands = room.current_turn, env.candidates(room, room.current_turn)
+                v = ve.encode_state(room, s)
+                blank_unused(v, game)
+                A, _ = ve.encode_actions(room, s, [[c.alias for c in p] for p in cands])
+                b = {k: torch.from_numpy(x)[None].float() for k, x in v.items()}
+                b["H_len"] = torch.tensor([len(v["H"])])
+                b["H"] = b["H"] if len(v["H"]) else torch.zeros(1, 1, ve.H_DIM)
+                b["A"], b["A_mask"] = torch.from_numpy(A)[None], torch.ones(1, len(A), dtype=torch.bool)
+                with torch.no_grad():
+                    want, want_big = self.net[game](b), self.net[game + "T"](b)
+                got = big.forward(v, A)
+                for k in ("adv", "value", "belief"):
+                    np.testing.assert_allclose(got[k], want_big[k][0].numpy(), atol=2e-3)
+                for got in (fresh.forward(v, A), cached.forward(v, A, key=s)):
+                    np.testing.assert_allclose(got["adv"], want["adv"][0].numpy(), atol=2e-3)
+                    np.testing.assert_allclose(got["value"], want["value"][0].numpy(), atol=2e-3)
+                    np.testing.assert_allclose(got["belief"], want["belief"][0].numpy(), atol=2e-3)
+                seen += 1
+                env.submit(room, s, agents[s].play(room, s))
+            self.assertGreater(seen, 40)
+
+    def test_suit_permutation_is_consistent(self):
+        b = train.batch(self.data["sj"], torch.arange(len(self.data["sj"]["X"])))
+        perm = (2, 0, 3, 1)
+        inverse = tuple(perm.index(k) for k in range(4))
+        back = model.permute_suits(model.permute_suits(b, perm), inverse)
+        for k in b:
+            self.assertTrue(torch.equal(b[k], back[k]), k)
+        moved = model.permute_suits(b, perm)
+        cards = [13 * perm[k // 13] + k % 13 for k in range(52)] + [52, 53]
+        self.assertTrue(torch.allclose(model.prior_logits(moved), model.prior_logits(b)[:, cards], atol=1e-3))
+
+    def test_net_agent_plays_legal_frames(self):
+        for game in env.GAMES:
+            r = evaluate.play_deal((game, env.SEED_DEV + 1, 2, f"net:{self.path[game]}?risk=0.5", "auto"))
+            self.assertNotIn("illegal", r)
+
+    def test_net_agent_sees_no_hidden_card(self):
+        room, agents = env.new_room("dh", 31), [env.make_agent("auto")] * 4
+        env.prepare(room, agents)
+        for _ in range(30):
+            env.submit(room, room.current_turn, agents[0].play(room, room.current_turn))
+        s = room.current_turn
+        agent = NetAgent(self.path["dh"])
+        first = agent.scores(room, s, env.candidates(room, s))
+        a, b = room.seats[(s + 1) % 4], room.seats[(s + 2) % 4]
+        n = min(len(a.hand), len(b.hand))
+        a.hand[:n], b.hand[:n] = b.hand[:n], a.hand[:n]
+        np.testing.assert_array_equal(first, agent.scores(room, s, env.candidates(room, s)))
+
+    def test_transformer_ignores_padding_and_other_candidates(self):
+        b = train.batch(self.data["dh"], torch.arange(16))
+        net = self.net["dhT"]
+        with torch.no_grad():
+            full = net(b)
+            b["H"] = torch.cat([b["H"], torch.ones(16, 7, ve.H_DIM)], 1)
+            padded = net(b)
+            b["A"] = b["A"].clone()
+            b["A"][:, 1:] = 5.0
+            changed = net(b)
+        for k in ("value", "adv", "belief"):
+            self.assertTrue(torch.allclose(full[k], padded[k], atol=1e-4), k)
+        self.assertTrue(torch.allclose(full["adv"][:, 0], changed["adv"][:, 0], atol=1e-4))
+
+    def test_losses_are_finite_and_fit_a_batch(self):
+        for game in env.GAMES:
+            torch.manual_seed(0)
+            net = model.CardNet(game, "S", 0.0)
+            b = train.batch(self.data[game], torch.arange(min(64, len(self.data[game]["X"]))))
+            model.fit_scaling(net, b)
+            opt = torch.optim.Adam(net.parameters(), 3e-3)
+            start = model.losses(net, b)
+            self.assertAlmostEqual(start["belief"].item(), start["prior_nll"].item(), places=3)
+            for _ in range(150):
+                part = model.losses(net, b)
+                opt.zero_grad()
+                (part["adv"] + part["belief"]).backward()
+                opt.step()
+            self.assertLess(part["adv"].item(), 0.5 * part["adv_null"].item())
+            self.assertLess(part["belief"].item(), start["belief"].item())
+
+
+if __name__ == "__main__":
+    unittest.main()

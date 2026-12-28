@@ -15,3 +15,9 @@ logs/*.log
 
 # Local agent handoff notes
 logs/AGENT_HANDOFF.md
+
+# Training data and runs (large); final_tests.jsonl and released weights are committed
+training/data/
+training/runs/
+training/results/
+*.tmp.npz
