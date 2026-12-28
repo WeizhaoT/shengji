@@ -79,8 +79,7 @@ class Deal:
         if team_of(winner) != self.bank:
             points += sum(c[3] for _, cards in trick for c in cards)
             if not hands[winner] and self.kitty_points:
-                winning = base._fast_winning_cards(trick, winner)
-                points += self.kitty_points * kitty_multiplier(_cards(winning), self.ts, self.tr)
+                points += self.kitty_points * kitty_multiplier(_cards(trick[0][1]), self.ts, self.tr)
         return Position(hands, [], winner, points)
 
 

@@ -245,7 +245,7 @@ class BaseConnectionManager:
 
         if info.auto_play or info.auto_play_once:
             delay = getattr(self.room.config, "auto_play_delay", 0.45)
-            reason = "本轮托管出牌" if (info.auto_play_once and not info.auto_play) else "托管出牌"
+            reason = "本局托管出牌" if (info.auto_play_once and not info.auto_play) else "托管出牌"
             self._auto_play_task = asyncio.create_task(
                 self._auto_play_turn_worker(epoch, turn_seq, cur, delay, reason)
             )
@@ -282,9 +282,6 @@ class BaseConnectionManager:
         )
         if not ok or ev is None:
             return
-        s_info = self.room.seats[seat]
-        if s_info is not None and s_info.auto_play_once:
-            s_info.auto_play_once = False
         self.room.turn_deadline_ts = None
         self.log(f"Seat {seat} {reason}: {card_ids}")
         if self.game_type == "shengji" and (ev.get("throwPending") or ev.get("throwFailed")):
@@ -718,7 +715,7 @@ class ConnectionManager(BaseConnectionManager):
                 if mode not in ("off", "once", "always"):
                     mode = "always" if bool(msg.get("enabled", False)) else "off"
                 self.room.set_auto_play(seat, mode != "off", mode=mode)
-                label = "本轮托管" if mode == "once" else ("长期托管 ON" if mode == "always" else "托管 OFF")
+                label = "本局托管" if mode == "once" else ("长期托管 ON" if mode == "always" else "托管 OFF")
                 self.log(f"Seat {seat} {label}")
                 if self.room.current_turn == seat and self.room.phase == GamePhase.PLAYING:
                     self._on_turn_ready()
@@ -1179,7 +1176,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 if mode not in ("off", "once", "always"):
                     mode = "always" if bool(msg.get("enabled", False)) else "off"
                 self.room.set_auto_play(seat, mode != "off", mode=mode)
-                label = "本轮托管" if mode == "once" else ("长期托管 ON" if mode == "always" else "托管 OFF")
+                label = "本局托管" if mode == "once" else ("长期托管 ON" if mode == "always" else "托管 OFF")
                 self.log(f"Seat {seat} {label}")
                 if self.room.phase == SPhase.PLAYING and self.room.current_turn == seat:
                     self._on_turn_ready()

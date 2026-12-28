@@ -56,8 +56,7 @@
     if (alias === "BJ") return 15;
     if (alias === "SJ") return 14;
     if (alias[0] === trumpRank) {
-      if (trumpSuit && trumpSuit !== "NT" && alias[1] === trumpSuit) return 13;
-      return 12;
+      return trumpSuit === "NT" || alias[1] === trumpSuit ? 13 : 12;
     }
     const trVal = RANK_VALUES[trumpRank];
     const v = RANK_VALUES[alias[0]];
@@ -119,46 +118,40 @@
     return comps;
   }
 
-  function countRequiredTractorPairs(handSuitCards, leadTractorLens, trumpSuit, trumpRank) {
-    const byAlias = new Map();
-    for (const c of handSuitCards) {
-      if (!byAlias.has(c.alias)) byAlias.set(c.alias, []);
-      byAlias.get(c.alias).push(c);
+  // Mirror of match_tractors() in shengji_engine.py: lengths of the led tractors (longest first)
+  // that fit side by side into the pairs available at each rank order, lexicographically maximal.
+  function matchTractorLens(pairCounts, leadLens) {
+    if (leadLens.length === 0) return [];
+    const len = leadLens[0];
+    const rest = leadLens.slice(1);
+    let best = null;
+    for (let start = 0; start + len <= pairCounts.length; start++) {
+      let fits = true;
+      for (let k = 0; k < len; k++) if (pairCounts[start + k] <= 0) fits = false;
+      if (!fits) continue;
+      const left = pairCounts.slice();
+      for (let k = 0; k < len; k++) left[start + k] -= 1;
+      const cand = [len].concat(matchTractorLens(left, rest));
+      if (best === null || compareLens(cand, best) > 0) best = cand;
+      if (best.length === leadLens.length) break;
     }
-    const orderCounts = new Map();
-    for (const grp of byAlias.values()) {
-      const nPairs = Math.floor(grp.length / 2);
-      if (nPairs > 0) {
-        const o = rankOrderInSuit(grp[0].alias, trumpSuit, trumpRank);
-        orderCounts.set(o, (orderCounts.get(o) || 0) + nPairs);
-      }
+    if (best) return best;
+    // No run is long enough: the longest one answers part of it, and the rest stays owed.
+    let run = 0;
+    let longest = 0;
+    for (const n of pairCounts) {
+      run = n > 0 ? run + 1 : 0;
+      longest = Math.max(longest, run);
     }
-    let reqTPairs = 0;
-    const rem = new Map(orderCounts);
-    const lens = leadTractorLens.slice().sort((a, b) => b - a);
-    for (const L of lens) {
-      let matched = false;
-      const keys = Array.from(rem.keys()).sort((a, b) => a - b);
-      for (const start of keys) {
-        let ok = true;
-        for (let k = 0; k < L; k++) {
-          if ((rem.get(start + k) || 0) <= 0) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) {
-          for (let k = 0; k < L; k++) {
-            rem.set(start + k, rem.get(start + k) - 1);
-          }
-          reqTPairs += L;
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) break;
+    if (longest < 2) return [];
+    return matchTractorLens(pairCounts, rest.concat(longest, len - longest).filter((n) => n >= 2).sort((a, b) => b - a));
+  }
+
+  function compareLens(a, b) {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      if (a[i] !== b[i]) return a[i] - b[i];
     }
-    return reqTPairs;
+    return a.length - b.length;
   }
 
   function getForcedFollowIds(hand, leadCards, trumpSuit, trumpRank) {
@@ -213,37 +206,20 @@
       }
     }
 
-    // 2. If a tractor of length maxLeadT is required, intersect all valid length-maxLeadT tractors
+    // 2. A pair is forced when the led tractors can no longer be answered as fully without it
     if (leadTractorLens.length > 0) {
-      const reqTPairs = countRequiredTractorPairs(inSuit, leadTractorLens, trumpSuit, trumpRank);
-      if (reqTPairs >= 2) {
-        const maxLeadT = Math.max(...leadTractorLens);
-        const orders = Array.from(pairByOrder.keys()).sort((a, b) => a - b);
-        const validRuns = [];
-        for (let i = 0; i <= orders.length - maxLeadT; i++) {
-          let consec = true;
-          for (let j = 1; j < maxLeadT; j++) {
-            if (orders[i + j] !== orders[i] + j) {
-              consec = false;
-              break;
-            }
-          }
-          if (consec) validRuns.push(orders.slice(i, i + maxLeadT));
-        }
-        if (validRuns.length > 0) {
-          let commonOrders = new Set(validRuns[0]);
-          for (let r = 1; r < validRuns.length; r++) {
-            const cur = new Set(validRuns[r]);
-            commonOrders = new Set(Array.from(commonOrders).filter((o) => cur.has(o)));
-          }
-          for (const o of commonOrders) {
-            const plist = pairByOrder.get(o);
-            // Unambiguous only when a single alias occupies this order (always true except two different off-suit level cards in NT/trump!)
-            if (plist && plist.length === 1) {
-              forced.add(plist[0].cards[0].id);
-              forced.add(plist[0].cards[1].id);
-            }
-          }
+      const lens = leadTractorLens.slice().sort((a, b) => b - a);
+      const counts = new Array(16).fill(0);
+      for (const [o, plist] of pairByOrder.entries()) counts[o] = plist.length;
+      const required = matchTractorLens(counts, lens);
+      for (const [o, plist] of pairByOrder.entries()) {
+        // Two different off-suit level pairs share an order, so neither one alone is forced
+        if (required.length === 0 || plist.length !== 1) continue;
+        const without = counts.slice();
+        without[o] = 0;
+        if (compareLens(matchTractorLens(without, lens), required) < 0) {
+          forced.add(plist[0].cards[0].id);
+          forced.add(plist[0].cards[1].id);
         }
       }
     }
@@ -292,11 +268,11 @@
       redealToast: "全员过牌，重新发牌！",
       autoOn: "托管",
       autoOff: "取消托管",
-      autoOnceOff: "取消本轮",
-      autoOptOnce: "托管本轮",
+      autoOnceOff: "取消本局",
+      autoOptOnce: "托管本局",
       autoOptAlways: "长期托管",
       autoBadge: "托管",
-      autoOnceBadge: "本轮托管",
+      autoOnceBadge: "本局托管",
       lapFmt: (n) => `+${n}圈`,
       resDefCardsTitle: "局中分牌",
       resKoudiTitle: "抠底分牌",
@@ -338,6 +314,7 @@
       callHint: "点击下方花色或大小王按钮亮主 / 反主 / 加固，或点击「过」",
       dealingHint: (prog, tot, first) => `发牌中 ${prog}/${tot}${first ? `（先发：${first}）` : ""} — 亮起的按钮可立即亮主/反主`,
       waitingCall: "已选择「过」，等待其他玩家亮主/反主...",
+      waitingCounter: "你已亮主，等待其他玩家反主或过...",
       buryHint: (sel, need, pts) => `请选择 ${need} 张底牌（已选 ${sel}/${need}，底牌分 ${pts}）`,
       waitBury: (name) => `等待庄家 ${name} 埋底...`,
       yourLead: "轮到你首引（同花色单牌/对子/拖拉机/甩牌）",
@@ -392,11 +369,11 @@
       redealToast: "All passed — redealing!",
       autoOn: "Auto",
       autoOff: "Cancel Auto",
-      autoOnceOff: "Cancel Once",
-      autoOptOnce: "Auto This Turn",
+      autoOnceOff: "Cancel Frame",
+      autoOptOnce: "Auto This Frame",
       autoOptAlways: "Auto Always",
       autoBadge: "AUTO",
-      autoOnceBadge: "1×AUTO",
+      autoOnceBadge: "F-AUTO",
       lapFmt: (n) => `L${n}`,
       resDefCardsTitle: "Play Point Cards",
       resKoudiTitle: "Koudi Point Cards",
@@ -438,6 +415,7 @@
       callHint: "Click an active suit or joker button to call/counter/reinforce, or Pass",
       dealingHint: (prog, tot, first) => `Dealing ${prog}/${tot}${first ? ` (first: ${first})` : ""} — lit buttons may call trump now`,
       waitingCall: "Passed. Waiting for other players...",
+      waitingCounter: "You hold the call. Waiting for others to counter or pass...",
       buryHint: (sel, need, pts) => `Select ${need} cards to bury (${sel}/${need}, kitty pts: ${pts})`,
       waitBury: (name) => `Waiting for dealer ${name} to bury kitty...`,
       yourLead: "Your lead (single / pair / tractor / throw)",
@@ -1023,6 +1001,18 @@
       state.callCards.length > 0 &&
       ["DEALING", "CALLING"].includes(state.phase);
 
+    const ROBOT_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="12" y1="3.5" x2="12" y2="7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="2.6" r="1.3" fill="currentColor"/><rect x="5" y="7" width="14" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="2.2" y="11" width="2.4" height="4.2" rx="1" fill="currentColor"/><rect x="19.4" y="11" width="2.4" height="4.2" rx="1" fill="currentColor"/><circle cx="9.6" cy="12.2" r="1.4" fill="currentColor"/><circle cx="14.4" cy="12.2" r="1.4" fill="currentColor"/><line x1="9" y1="16" x2="15" y2="16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+    const renderAvatarHtml = (pInfo) => {
+      const isAlways = !!pInfo.autoPlay;
+      const isOnce = !isAlways && !!pInfo.autoPlayOnce;
+      const autoCls = isAlways ? " auto-always" : (isOnce ? " auto-once" : "");
+      const title = isAlways ? tr("autoBadge") : (isOnce ? tr("autoOnceBadge") : "");
+      const overlay = (isAlways || isOnce)
+        ? `<span class="p-auto-overlay${autoCls}" title="${escapeHtml(title)}">${ROBOT_SVG}</span>`
+        : "";
+      return `<span class="p-avatar-wrap"${title ? ` title="${escapeHtml(title)}"` : ""}><img class="p-avatar" src="${avatarSrc(pInfo.avatar)}" alt="" />${overlay}</span>`;
+    };
+
     for (const [pos, sIdx] of Object.entries(rel)) {
       const zone = $(`pzone-${pos}`);
       const info = state.seats[sIdx];
@@ -1037,8 +1027,6 @@
       }
       const badges = [];
       if (state.dealer === sIdx) badges.push(`<span class="p-badge dealer">${tr("dealer")}</span>`);
-      if (info.autoPlay) badges.push(`<span class="p-badge auto">${tr("autoBadge")}</span>`);
-      else if (info.autoPlayOnce) badges.push(`<span class="p-badge auto-once">${tr("autoOnceBadge")}</span>`);
       if (state.phase === "READY_CHECK" || state.phase === "LOBBY") {
         if (info.ready) badges.push(`<span class="p-badge ready">${tr("readyWaiting")}</span>`);
       } else if (state.phase === "DEALING" || state.phase === "CALLING") {
@@ -1052,7 +1040,7 @@
         : "";
       const sub = !info.connected ? tr("disconnected") : `${info.handCount} ${lang === "zh" ? "张" : "cards"}`;
       zone.innerHTML = `
-        <img class="p-avatar" src="${avatarSrc(info.avatar)}" alt="" />
+        ${renderAvatarHtml(info)}
         <div class="p-meta">
           <div class="p-name">${escapeHtml(info.name)} ${badges.join("")}</div>
           <div class="p-sub">${sub}</div>
@@ -1071,15 +1059,13 @@
     if (meInfo) {
       const badges = [];
       if (state.dealer === me) badges.push(`<span class="p-badge dealer">${tr("dealer")}</span>`);
-      if (meInfo.autoPlay) badges.push(`<span class="p-badge auto">${tr("autoBadge")}</span>`);
-      else if (meInfo.autoPlayOnce) badges.push(`<span class="p-badge auto-once">${tr("autoOnceBadge")}</span>`);
       if (iAmCallerShown) badges.push(`<span class="p-badge caller">${tr("callerTag")}</span>`);
-      if (state.phase === "CALLING" && meInfo.passedCall) badges.push(`<span class="p-badge pass">${tr("passedCall")}</span>`);
+      if (state.phase === "CALLING" && meInfo.passedCall && state.callSeat !== me) badges.push(`<span class="p-badge pass">${tr("passedCall")}</span>`);
       const callerStrip = iAmCallerShown
         ? `<div class="caller-cards-strip">${state.callCards.map((c) => `<img src="${cardSrc(c.alias)}" alt="${c.alias}" />`).join("")}</div>`
         : "";
       selfProf.innerHTML = `
-        <img class="p-avatar" src="${avatarSrc(meInfo.avatar)}" alt="" />
+        ${renderAvatarHtml(meInfo)}
         <div class="p-meta">
           <div class="p-name">${escapeHtml(meInfo.name)} ${badges.join("")}</div>
           <div class="p-sub">${me % 2 === 0 ? tr("teamA") : tr("teamB")} · ${meInfo.handCount} ${lang === "zh" ? "张" : "cards"}</div>
@@ -1392,7 +1378,7 @@
         const firstName = ds !== null && ds !== undefined && state.seats[ds] ? state.seats[ds].name : "";
         hint.textContent = tr("dealingHint")(state.dealProgress || 0, state.dealTotal || 0, firstName);
       } else if (meInfo && meInfo.passedCall && !anyValid) {
-        hint.textContent = tr("waitingCall");
+        hint.textContent = tr(state.callSeat === me ? "waitingCounter" : "waitingCall");
       } else {
         hint.textContent = tr("callHint");
       }
@@ -2045,7 +2031,7 @@
       if (autoMenuEl) autoMenuEl.classList.add("hidden");
       const meInfo = state && state.yourSeat !== null ? state.seats[state.yourSeat] : null;
       if (meInfo && meInfo.autoPlayMode === undefined) {
-        showToast(lang === "zh" ? "当前服务端版本较旧，请先重启服务端以启用「托管本轮」" : "Restart server to enable Auto This Turn", 3000);
+        showToast(lang === "zh" ? "当前服务端版本较旧，请先重启服务端以启用「托管本局」" : "Restart server to enable Auto This Frame", 3000);
         return;
       }
       sendMsg({ type: "SET_AUTO", enabled: false, mode: "once" });
@@ -2117,20 +2103,29 @@
     selfRow.classList.add("hidden");
     [tNorth, tWest, tEast, tSouth].forEach((el) => el && el.classList.add("hidden"));
     if (!state || state.yourSeat === null || state.yourSeat === undefined) return;
+    const mySeat = state.yourSeat;
+    const spotMap = {
+      [mySeat]: tSouth,
+      [(mySeat + 1) % 4]: tEast,
+      [(mySeat + 2) % 4]: tNorth,
+      [(mySeat + 3) % 4]: tWest,
+    };
 
-    // 15s calling countdown: horizontally centered above self hand (auto-pass at 0s).
-    // Hide the countdown for the player who currently holds the call (cannot overturn own call).
+    // Calling countdown for every player still being waited on: above my own hand (auto-pass at 0s),
+    // on the table for the others. The server marks a caller who cannot raise any further as passed.
     if (state.phase === "CALLING" && state.callDeadlineTs && state.callDeadlineTs > 0) {
       const me = state.yourSeat;
-      const isCurrentCaller = state.callSeat !== null && state.callSeat !== undefined && state.callSeat === me;
       const remMs = state.callDeadlineTs - Date.now();
       const rem = Math.max(0, Math.ceil(remMs / 1000));
-      if (!isCurrentCaller) {
-        selfPill.textContent = `⏱ ${rem}s`;
-        selfPill.classList.toggle("urgent", rem <= 5);
-        selfPill.classList.remove("infinite");
-        selfRow.classList.remove("hidden");
-      }
+      state.seats.forEach((info, seat) => {
+        if (!info || info.passedCall) return;
+        const el = seat === me ? selfPill : spotMap[seat];
+        if (!el) return;
+        el.textContent = `⏱ ${rem}s`;
+        el.classList.toggle("urgent", rem <= 5);
+        el.classList.remove("infinite", "hidden");
+        if (seat === me) selfRow.classList.remove("hidden");
+      });
       const meInfo = state.seats[me];
       if (remMs <= 0 && meInfo && !meInfo.passedCall) {
         const passKey = `${state.frameId}:${Math.round(state.callDeadlineTs)}`;
@@ -2156,15 +2151,7 @@
           urgent = rem <= 5;
           infinite = false;
         }
-        const me = state.yourSeat;
-        const cur = state.currentTurn;
-        const spotMap = {
-          [me]: tSouth,
-          [(me + 1) % 4]: tEast,
-          [(me + 2) % 4]: tNorth,
-          [(me + 3) % 4]: tWest,
-        };
-        const target = spotMap[cur];
+        const target = spotMap[state.currentTurn];
         if (target) {
           target.textContent = text;
           target.classList.toggle("urgent", urgent);

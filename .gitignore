@@ -12,3 +12,6 @@ __pycache__/
 # Rolling local play logs (keep .md ledgers and curated .json snapshots)
 logs/*.jsonl
 logs/*.log
+
+# Local agent handoff notes
+logs/AGENT_HANDOFF.md

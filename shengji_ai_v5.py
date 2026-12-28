@@ -322,7 +322,7 @@ def _simulate_from_root(
     def_score = base_def_score
     cur = seat
     last_winner = seat
-    last_win_cards: List[int] = []
+    last_lead_cards: List[int] = []
     my_team = seat & 1
 
     def _consume(ai_list: List[int], s_play: int):
@@ -367,10 +367,7 @@ def _simulate_from_root(
     if len(trick) == 4:
         ww = v4._resolve_trick_i(trick, ts, tr, a_es, a_ord, aliases)
         last_winner = ww
-        for s_t, cs_t in trick:
-            if s_t == ww:
-                last_win_cards = cs_t
-                break
+        last_lead_cards = trick[0][1]
         if (ww & 1) != dealer_team:
             for _, cs_t in trick:
                 for ai in cs_t:
@@ -401,10 +398,7 @@ def _simulate_from_root(
         if len(trick) == 4:
             ww = v4._resolve_trick_i(trick, ts, tr, a_es, a_ord, aliases)
             last_winner = ww
-            for s_t, cs_t in trick:
-                if s_t == ww:
-                    last_win_cards = cs_t
-                    break
+            last_lead_cards = trick[0][1]
             if (ww & 1) != dealer_team:
                 for _, cs_t in trick:
                     for ai in cs_t:
@@ -415,9 +409,9 @@ def _simulate_from_root(
         else:
             cur = (cur + 1) & 3
 
-    if (last_winner & 1) != dealer_team and last_win_cards and k_pts > 0:
-        sc_win = [SCard(j, aliases[ai]) for j, ai in enumerate(last_win_cards)]
-        def_score += k_pts * kitty_multiplier(sc_win, ts, tr)
+    if (last_winner & 1) != dealer_team and last_lead_cards and k_pts > 0:
+        sc_lead = [SCard(j, aliases[ai]) for j, ai in enumerate(last_lead_cards)]
+        def_score += k_pts * kitty_multiplier(sc_lead, ts, tr)
 
     return _eval_v5_terminal(def_score, threshold, step, i_am_defender)
 

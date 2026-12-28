@@ -499,6 +499,8 @@ class DoubleHeartsRoom:
         self.trick_history: List[dict] = []
         self.seat_voids: List[set] = [set(), set(), set(), set()]
         self.trade_sent_record: Dict[int, Tuple[int, List[str]]] = {}
+        self.trade_received_record: Dict[int, Tuple[int, List[str]]] = {}  # private to the receiver
+        self.public_log: List[dict] = []  # exposures and passes in the order they were made
         self.initial_hands: List[List[dict]] = [[], [], [], []]
         self.lead_cards: List[Card] = []
         self.cards_remaining: int = 0
@@ -662,6 +664,8 @@ class DoubleHeartsRoom:
         self.trick_history: List[dict] = []
         self.seat_voids: List[set] = [set(), set(), set(), set()]
         self.trade_sent_record: Dict[int, Tuple[int, List[str]]] = {}
+        self.trade_received_record: Dict[int, Tuple[int, List[str]]] = {}  # private to the receiver
+        self.public_log: List[dict] = []  # exposures and passes in the order they were made
         self.initial_hands: List[List[dict]] = [[], [], [], []]
         self.lead_cards = []
         self.cards_remaining = 0
@@ -843,6 +847,7 @@ class DoubleHeartsRoom:
                     self.opener_counts[src] -= 1
                     self.opener_counts[dst] += 1
             self.trade_sent_record[src] = (dst, [c.alias for c in out_cards])
+            self.trade_received_record[dst] = (src, [c.alias for c in out_cards])
             received[dst] = out_cards
 
         for dst in range(4):
@@ -918,6 +923,10 @@ class DoubleHeartsRoom:
 
         info.has_shown = True
         info.exposed_cards = shown_aliases
+        self.public_log.append({
+            "type": "EXPOSE" if chosen else "PASS", "seat": seat, "trick": -1,
+            "aliases": [c.alias for c in chosen],
+        })
         self._bump()
 
         all_shown = all(s is not None and s.has_shown for s in self.seats)
@@ -1023,7 +1032,6 @@ class DoubleHeartsRoom:
         # Remove from hand
         if not is_auto:
             info.timeout_streak = 0
-            info.auto_play_once = False
         drawn_ids = {c.card_id for c in drawn}
         info.hand = [c for c in info.hand if c.card_id not in drawn_ids]
         self.current_trick.append((seat, drawn))

@@ -24,6 +24,7 @@ from game_engine import (
     DoubleHeartsRoom,
     GameConfig,
     GamePhase,
+    can_mono_suit_sweep,
     validate_play,
 )
 from server import create_app
@@ -94,7 +95,11 @@ def _play_dh_frame(room: DoubleHeartsRoom, play_fn_by_seat, latency_log: List[fl
             latency_log.append(dt)
         hand = room.seats[seat].hand
         cards = [c for c in hand if c.card_id in ids]
-        err = validate_play(hand, cards, room.lead_cards, room.first_round)
+        err = validate_play(
+            hand, cards, room.lead_cards, room.first_round,
+            allow_mono_sweep=not room.lead_cards
+            and can_mono_suit_sweep(hand, room.seat_voids, seat, room.first_round),
+        )
         assert err == ERR_NORMAL, f"DH illegal play seat {seat}: ids={ids}, aliases={[c.alias for c in cards]}, err={err}"
         ok, perr, info = room.submit_play(seat, ids)
         assert ok, f"DH submit_play failed seat {seat}: {perr}"
@@ -189,14 +194,23 @@ def test_dh_strategies_and_fairness() -> None:
     ids = advanced_ai.ai_dh_play(room, 0)
     assert ids[0] != 1, f"AI recklessly led AS when QS was known to be with seat 1! got {ids}"
 
-    # 3. Expose JD when holding high diamonds; don't expose naked QS with AS
+    # 3. JD needs length, not just AD+KD; don't expose naked QS with AS
     room.seats[0].hand = [
         Card(101, "J", "D", 0), Card(102, "A", "D", 0), Card(103, "K", "D", 0),
         Card(104, "Q", "S", 0), Card(105, "A", "S", 0), Card(106, "2", "C", 0),
     ]
     ex_ids = advanced_ai.ai_dh_expose(room, 0)
-    assert 101 in ex_ids, "Should expose JD with AD+KD protection"
+    assert 101 not in ex_ids, "J/K/A alone cannot drain the diamonds: the sheep is easily captured"
     assert 104 not in ex_ids, "Should NOT expose QS while holding AS"
+    long_diamonds = [Card(110 + i, r, "D", 0) for i, r in enumerate("AKJ975432")]
+    side = [Card(120, "7", "C", 0), Card(121, "8", "S", 0)]
+    for diamonds, expected in ((long_diamonds, True), (long_diamonds[1:], False), (long_diamonds[:6], False)):
+        room.seats[0].hand = diamonds + side
+        assert (112 in advanced_ai.ai_dh_expose(room, 0)) == expected, f"JD expose with {len(diamonds)} diamonds"
+
+    # A void hand may not discard JD in the first round, in simulations as in the engine
+    for alias in ("JD", "QS", "5H", "AH"):
+        assert advanced_ai._DH_I_R1_BAN[advanced_ai._dh_card_code(Card(0, alias[0], alias[1], 0))], alias
 
     # 4. Fairness check: swapping opponents' hidden cards doesn't affect seat 0's sampled worlds
     room.trade_sent_record = {}
@@ -206,6 +220,35 @@ def test_dh_strategies_and_fairness() -> None:
     w2 = [sorted(c.alias for c in w[s]) for w in advanced_ai._dh_sample_worlds(room, 0, 8) for s in (1, 2, 3)]
     assert w1 == w2, "DH world sampling leaked opponents' hidden hands!"
     print("[PASS] test_dh_strategies_and_fairness")
+
+
+def test_dh_sampling_respects_voids() -> None:
+    """No sampled world may give a seat a card of a suit it is known to be void in."""
+    checked = 0
+    for seed in range(3):
+        room = _make_dh_room(seed)
+        for s in range(4):
+            room.submit_trade(s, advanced_ai.ai_dh_trade(room, s))
+        for s in range(4):
+            room.submit_exposure(s, advanced_ai.ai_dh_expose(room, s))
+        if room.phase == GamePhase.OPENING_PAUSE:
+            room.begin_playing()
+        while room.phase == GamePhase.PLAYING:
+            seat = room.current_turn
+            voids = advanced_ai._dh_current_voids(room)
+            unseen = sorted(c.alias for s in range(4) if s != seat for c in room.seats[s].hand)
+            for w in advanced_ai._dh_sample_worlds(room, seat, 8):
+                assert sorted(c.alias for s in range(4) if s != seat for c in w[s]) == unseen
+                for s in range(4):
+                    assert len(w[s]) == len(room.seats[s].hand)
+                    assert s == seat or not any(c.suit in voids[s] for c in w[s]), f"seat {s} void {voids[s]}"
+                    checked += s != seat and bool(voids[s])
+            ok, err, info = room.submit_play(seat, advanced_ai.ai_dh_play(room, seat, num_worlds=2, max_horizon=2))
+            assert ok, err
+            if info["trickComplete"]:
+                room.resolve_trick()
+    assert checked > 0
+    print(f"[PASS] test_dh_sampling_respects_voids ({checked} void hands checked)")
 
 
 def _build_sj_play_room(trump_suit: str = "S", trump_rank: str = "2") -> ShengjiRoom:
@@ -583,6 +626,7 @@ async def _test_ws_sj_ai_suggest() -> None:
 def main() -> None:
     test_full_dh_and_sj_stress()
     test_dh_strategies_and_fairness()
+    test_dh_sampling_respects_voids()
     test_sj_calling_burying_and_throw()
     test_sj_partner_signals_and_fairness()
     test_strength_benchmark()

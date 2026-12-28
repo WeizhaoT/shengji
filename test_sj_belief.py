@@ -3,9 +3,10 @@ from collections import Counter
 import random
 import unittest
 
+import shengji_ai_v4 as v4
 from shengji_ai import _card_meta_table, _ES_TO_INT, clone_sj_view_for_ai
 from shengji_bot.belief import _build_belief_context, _sample_world_bayesian, _sj_sample_worlds
-from shengji_engine import SCard, ShengjiConfig, ShengjiRoom, build_shengji_shoe
+from shengji_engine import SCard, ShengjiConfig, ShengjiRoom, build_shengji_shoe, effective_suit
 
 
 def _room(decks=2):
@@ -123,6 +124,33 @@ class TestBelief(unittest.TestCase):
             self.assertEqual(len(set(clubs)), len(clubs))
             self.assertFalse({"6C", "7C"} & set(clubs))
             self.assertFalse(any(c[1] == _ES_TO_INT["C"] for c in hands[2]))
+
+
+class TestIntegerSampler(unittest.TestCase):
+    def test_v4_to_v7_respect_each_known_void(self):
+        """v4-v7 share this sampler; clubs and diamonds must mean the same as in the belief model."""
+        for void in ("C", "D", "S"):
+            room = _room()
+            keep = [c for c in room.seats[1].hand if effective_suit(c, "H", "2") != void]
+            for seat in room.seats:
+                seat.hand = seat.hand[:len(keep)]
+            room.seats[1].hand = keep
+            played = Counter(c.alias for c in build_shengji_shoe(2))
+            for cards in [[c.alias for c in s.hand] for s in room.seats] + [room.buried_record]:
+                played.subtract(cards)
+            room.trick_history = [{"leader": 0, "winner": 0, "leadSuit": None,
+                                   "plays": [{"seat": 0, "cards": list(played.elements())}]}]
+            room.seat_voids[1].add(void)
+            ctx = _build_belief_context(room, 2, _card_meta_table("H", "2"))
+            aliases, a_to_i, a_es, *_ = v4._build_alias_tables("H", "2")
+            mask = sum(1 << e for e in ctx["hard_voids"][1])
+            self.assertEqual({a for a, i in a_to_i.items() if mask >> a_es[i] & 1},
+                             {a for a in aliases if effective_suit(SCard(0, a), "H", "2") == void})
+            plan, checks = v4._prepare_plan_i(ctx, a_to_i, a_es)
+            rng = random.Random(7)
+            for _ in range(50):
+                hands, _ = v4._sample_world_fast_i(ctx, plan, checks, aliases, rng, "H", "2", a_es)
+                self.assertFalse(any(mask >> a_es[i] & 1 for i in hands[1]))
 
 
 if __name__ == "__main__":

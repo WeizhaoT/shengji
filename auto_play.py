@@ -5,7 +5,7 @@ from typing import Dict, List, Sequence
 
 from game_engine import ERR_NORMAL, Card, DoubleHeartsRoom, is_pair, round_result, validate_play
 from shengji_engine import (
-    SCard, ShengjiRoom, effective_suit, rank_order_in_suit,
+    SCard, ShengjiRoom, build_legal_follow, effective_suit, rank_order_in_suit,
     resolve_shengji_trick, team_of, validate_shengji_follow,
 )
 
@@ -107,9 +107,7 @@ def _sj_legal_follows(hand: Sequence[SCard], lead: Sequence[SCard], ts: str, tr:
             cands.append(picked)
 
     valid = [c for c in cands if len(c) == need and validate_shengji_follow(hand, c, lead, ts, tr) is None]
-    if valid:
-        return valid
-    return [(in_suit + out_suit)[:need]]
+    return valid or [build_legal_follow(hand, lead, ts, tr)]
 
 
 def choose_shengji_play(room: ShengjiRoom, seat: int) -> List[int]:

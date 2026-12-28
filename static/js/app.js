@@ -1298,9 +1298,9 @@
     dhAutoBtn.textContent = mode === "always"
       ? (lang === "zh" ? "取消托管" : "Cancel Auto")
       : mode === "once"
-        ? (lang === "zh" ? "取消本轮" : "Cancel Once")
+        ? (lang === "zh" ? "取消本局" : "Cancel Frame")
         : (lang === "zh" ? "托管" : "Auto");
-    if (dhAutoOnceBtn) dhAutoOnceBtn.textContent = lang === "zh" ? "托管本轮" : "Auto This Turn";
+    if (dhAutoOnceBtn) dhAutoOnceBtn.textContent = lang === "zh" ? "托管本局" : "Auto This Frame";
     if (dhAutoAlwaysBtn) dhAutoAlwaysBtn.textContent = lang === "zh" ? "长期托管" : "Auto Always";
 
     if (state.phase === "PLAYING" && state.currentTurn !== null && state.currentTurn !== undefined) {
@@ -1697,15 +1697,20 @@
         avt.classList.remove("empty");
         avt.style.backgroundImage = `url('/static/assets/Avatars/avatar${String(s.avatar).padStart(2, "0")}.png')`;
         const aMode = getDhAutoMode(s);
-        nm.textContent = aMode === "always"
-          ? `${s.name} [${lang === "zh" ? "托管" : "AUTO"}]`
+        avt.classList.toggle("auto-always", aMode === "always");
+        avt.classList.toggle("auto-once", aMode === "once");
+        avt.title = aMode === "always"
+          ? (lang === "zh" ? "长期托管中" : "Auto Always")
           : aMode === "once"
-            ? `${s.name} [${lang === "zh" ? "本轮托管" : "1×AUTO"}]`
-            : s.name;
+            ? (lang === "zh" ? "本局托管中" : "Auto This Frame")
+            : "";
+        nm.textContent = s.name;
         nm.classList.remove("hidden");
         btn.classList.add("hidden");
       } else {
         avt.classList.add("empty");
+        avt.classList.remove("auto-always", "auto-once");
+        avt.title = "";
         avt.style.backgroundImage = "none";
         nm.textContent = "";
         nm.classList.add("hidden");
@@ -1742,15 +1747,19 @@
         avt.classList.toggle("disconnected", !s.connected);
         avt.style.backgroundImage = `url('/static/assets/Avatars/avatar${String(s.avatar).padStart(2, "0")}.png')`;
         const aMode = getDhAutoMode(s);
-        nm.textContent = aMode === "always"
-          ? `${s.name} [${lang === "zh" ? "托管" : "AUTO"}]`
+        avt.classList.toggle("auto-always", aMode === "always");
+        avt.classList.toggle("auto-once", aMode === "once");
+        avt.title = aMode === "always"
+          ? (lang === "zh" ? "长期托管中" : "Auto Always")
           : aMode === "once"
-            ? `${s.name} [${lang === "zh" ? "本轮托管" : "1×AUTO"}]`
-            : s.name;
+            ? (lang === "zh" ? "本局托管中" : "Auto This Frame")
+            : "";
+        nm.textContent = s.name;
       } else {
         tscore.innerHTML = `${t.totalScore}<span class="num">0</span>`;
         avt.classList.add("empty");
-        avt.classList.remove("disconnected");
+        avt.classList.remove("disconnected", "auto-always", "auto-once");
+        avt.title = "";
         avt.style.backgroundImage = "none";
         nm.textContent = "";
       }
@@ -2229,7 +2238,7 @@
       if (dhAutoMenu) dhAutoMenu.classList.add("hidden");
       const me = state.yourSeat !== null ? state.seats[state.yourSeat] : null;
       if (me && me.autoPlayMode === undefined) {
-        window.alert(lang === "zh" ? "当前服务端版本较旧，请先重启服务端以启用「托管本轮」。" : "Please restart the server to enable Auto This Turn.");
+        window.alert(lang === "zh" ? "当前服务端版本较旧，请先重启服务端以启用「托管本局」。" : "Please restart the server to enable Auto This Frame.");
         return;
       }
       sendAction("SET_AUTO", { enabled: false, mode: "once" });

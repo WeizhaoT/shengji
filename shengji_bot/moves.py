@@ -12,8 +12,8 @@ from typing import Iterable, List, Optional, Sequence, Set, Tuple
 import shengji_ai as legacy
 from shengji_ai import FCard
 from shengji_engine import (
-    SCard, ShengjiRoom, decompose_same_suit, effective_suit, rank_order_in_suit,
-    resolve_shengji_trick, validate_shengji_follow,
+    SCard, ShengjiRoom, decompose_same_suit, effective_suit, match_tractors,
+    pair_order_counts, rank_order_in_suit, resolve_shengji_trick, validate_shengji_follow,
 )
 
 
@@ -98,10 +98,10 @@ def _structured(
 ) -> List[List[FCard]]:
     """Construct follows when enough cards of one suit are available.
 
-    Reserve a required tractor first, then pairs, then fill the open slots.
-    The engine requires the longest lead tractor if available. Shorter
-    combinations still require as many pairs as possible. Searching just
-    the outermost pairs misses the only tractor in 33 66 77 99.
+    Reserve the required tractors first, then pairs, then fill the open slots.
+    The engine requires every led tractor the hand can answer, and as many
+    pairs as possible beyond that. Searching just the outermost pairs misses
+    the only tractor in 33 66 77 99.
     """
     need = len(lead)
     if len(suit) == need:
@@ -114,11 +114,23 @@ def _structured(
     anchors = []
     if required >= 2:
         parts = decompose_same_suit(_cards(lead), ts, tr)
-        length = max((p.length for p in parts if p.kind == "tractor"), default=0)
-        if length:
+        lens = tuple(sorted((p.length for p in parts if p.kind == "tractor"), reverse=True))
+        counts = pair_order_counts(_cards(suit), ts, tr)
+        owed = match_tractors(counts, lens)[0]
+        if len(owed) == 1:
+            length = owed[0]
             for run in _runs(pairs):
                 for start in range(len(run) - length + 1):
                     anchors.append(run[start:start + length])
+        elif owed:
+            # Several tractors are owed together. Offer the cheapest and the
+            # strongest arrangement the engine accepts.
+            for prefer_low in (True, False):
+                anchor = []
+                for length, top in zip(*match_tractors(counts, lens, prefer_low)):
+                    for order in range(top - length + 1, top + 1):
+                        anchor.append(next(p for p in pairs if p[0][2] == order and p not in anchor))
+                anchors.append(anchor)
 
     # Keep losing cards cheap, but also offer the strongest possible response.
     paired = {pair[0][4] for pair in pairs}

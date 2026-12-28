@@ -21,6 +21,7 @@ Features:
 """
 from __future__ import annotations
 
+import math
 import os
 import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -232,7 +233,8 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
     """Select which exposable cards (TC/JD/QS/AH) to expose for positive EV.
 
     Grounded in classic Gongzhu 卖牌 heuristics and real-match audits:
-      - JD (羊): require real top control (AD, or KD with strong length) — avoid short/weak exposes
+      - JD (羊): require long diamonds under AD/KD, so small diamonds can drain everyone else's
+        before the sheep is cashed; J/K/A alone loses it
       - TC (变压器): expose with moon-like hands, clean protected JD, or long clean club hands
       - QS (猪): avoid mid-length/no-void hands (e.g. 5 spades, shortest side 6); expose when
         short with an immediate void, or long (8+ / cushioned 6+ with short side) with low spades
@@ -254,7 +256,10 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
     jd_cnt = sum(1 for c in diamonds if c.alias == "JD")
     ah_cnt = sum(1 for c in hearts if c.alias == "AH")
     qs_cnt = sum(1 for c in spades if c.alias == "QS")
-    high_diamonds = sum(1 for c in diamonds if c.rank_value >= 12)
+    # Margin gained by exposing a lone JD, 1182 paired 2-deck frames of self-play: +58 +- 23 at these
+    # lengths, -53 +- 20 below them. Also requiring a side-suit ace gave up gains (+123 +- 61 without one).
+    drain_len = (7 if ad_cnt else 9) if num_decks == 2 else (4 if ad_cnt else 5)
+    can_drain_diamonds = ad_cnt + kd_cnt >= 1 and len(diamonds) >= drain_len
     high_hearts = sum(1 for c in hearts if c.rank_value >= 11)
     neg_hearts = sum(1 for c in hearts if c.is_negative_heart)
     low_hearts = sum(1 for c in hearts if c.rank_value <= 4)
@@ -301,16 +306,11 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
                         or (ad_cnt >= 1 and kd_cnt >= 2)
                         or (ad_cnt >= 1 and kd_cnt >= 1 and qd_cnt >= 1)
                     )
-                    protected_jd = immune_higher_d_pairs and (ad_cnt >= 2 or len(diamonds) >= 6)
+                    protected_jd = immune_higher_d_pairs and can_drain_diamonds
                 else:
-                    protected_jd = ad_cnt >= 1 and len(diamonds) >= 3
+                    protected_jd = can_drain_diamonds
             else:
-                protected_jd = (
-                    (ad_cnt >= 2)
-                    or (ad_cnt >= 1 and len(diamonds) >= (6 if num_decks == 2 else 3))
-                    or (kd_cnt >= 1 and high_diamonds >= 2 and len(diamonds) >= (8 if num_decks == 2 else 4))
-                    or (len(diamonds) >= (10 if num_decks == 2 else 6) and (ad_cnt + kd_cnt) >= 1)
-                )
+                protected_jd = can_drain_diamonds
             if protected_jd:
                 chosen.append(c.card_id)
         elif c.alias == "TC":
@@ -447,6 +447,55 @@ def _dh_known_unplayed_by_seat(
     return known
 
 
+def _dh_void_splits(
+    group_sizes: Sequence[Tuple[Tuple[int, ...], int]],
+    capacity: Sequence[int],
+) -> Tuple[List[Tuple[Tuple[int, ...], ...]], List[int]]:
+    """Enumerate how many cards of each group every hidden seat can take.
+
+    A group is (seat slots allowed to hold it, number of cards); the sizes add up to the total
+    capacity. Each split is weighted by the number of deals it stands for, so drawing a split and
+    then dealing each shuffled group is uniform over exactly the deals that respect every void.
+    """
+    splits: List[Tuple[Tuple[int, ...], ...]] = []
+    weights: List[int] = []
+
+    def fill(gi: int, left: Tuple[int, ...], ways: int, chosen: Tuple[Tuple[int, ...], ...]) -> None:
+        if gi == len(group_sizes):
+            if not any(left):
+                splits.append(chosen)
+                weights.append(ways)
+            return
+        allowed, size = group_sizes[gi]
+        if gi == len(group_sizes) - 1:
+            # The last group has to fill exactly the slots that are still open
+            row = tuple(left[k] for k in allowed)
+            if sum(row) == size == sum(left):
+                for n in row:
+                    ways *= math.comb(size, n)
+                    size -= n
+                splits.append(chosen + (row,))
+                weights.append(ways)
+            return
+
+        def split(ai: int, rest: int, cap: Tuple[int, ...], w: int, row: Tuple[int, ...]) -> None:
+            if ai == len(allowed) - 1:
+                slot = allowed[ai]
+                if rest <= cap[slot]:
+                    fill(gi + 1, cap[:slot] + (cap[slot] - rest,) + cap[slot + 1:], w, chosen + (row + (rest,),))
+                return
+            slot = allowed[ai]
+            for n in range(min(rest, cap[slot]) + 1):
+                split(ai + 1, rest - n, cap[:slot] + (cap[slot] - n,) + cap[slot + 1:],
+                      w * math.comb(rest, n), row + (n,))
+
+        if allowed:
+            split(0, size, left, ways, ())
+
+    fill(0, tuple(capacity), 1, ())
+    return splits, weights
+
+
 def _dh_sample_worlds(room: DoubleHeartsRoom, my_seat: int, num_worlds: int = 16) -> List[Dict[int, List[Card]]]:
     rng = random.Random((room.frame_id * 1009) ^ (room.turn_seq * 97) ^ (my_seat * 31))
     full: Dict[str, int] = {}
@@ -480,24 +529,42 @@ def _dh_sample_worlds(room: DoubleHeartsRoom, my_seat: int, num_worlds: int = 16
 
     voids = _dh_current_voids(room)
     base_pool = _expand_counts(full)
+    capacity = [target_sizes[i] - len(fixed_assignments[i]) for i in others]
+
+    # Group the unseen cards by which seats can still hold them (most restricted groups first)
+    groups: Dict[Tuple[int, ...], List[str]] = {}
+    for a in base_pool:
+        allowed = tuple(k for k, i in enumerate(others) if a[1] not in voids[i])
+        groups.setdefault(allowed, []).append(a)
+    group_keys = sorted(groups, key=lambda k: (len(k), k))
+    splits: List[Tuple[Tuple[int, ...], ...]] = []
+    weights: List[int] = []
+    # In a real game the unseen cards exactly fill the hidden hands, and the true deal is always
+    # one of the splits. Only hand-built partial positions take the best-effort path below.
+    if len(base_pool) == sum(capacity):
+        splits, weights = _dh_void_splits([(k, len(groups[k])) for k in group_keys], capacity)
 
     worlds: List[Dict[int, List[Card]]] = []
     for _ in range(num_worlds):
-        pool = list(base_pool)
-        rng.shuffle(pool)
         hands_a: Dict[int, List[str]] = {i: list(fixed_assignments[i]) for i in others}
-        # Respect known voids first
-        leftover: List[str] = []
-        for a in pool:
-            suit = a[1]
-            cands = [i for i in others if len(hands_a[i]) < target_sizes[i] and suit not in voids[i]]
-            if not cands:
-                cands = [i for i in others if len(hands_a[i]) < target_sizes[i]]
-            if not cands:
-                leftover.append(a)
-                continue
-            pick = min(cands, key=lambda i: (len(hands_a[i]) - target_sizes[i], rng.random()))
-            hands_a[pick].append(a)
+        if splits:
+            chosen = splits[0] if len(splits) == 1 else rng.choices(splits, weights)[0]
+            for allowed, row in zip(group_keys, chosen):
+                cards = list(groups[allowed])
+                rng.shuffle(cards)
+                pos = 0
+                for k, n in zip(allowed, row):
+                    hands_a[others[k]].extend(cards[pos:pos + n])
+                    pos += n
+        else:
+            pool = list(base_pool)
+            rng.shuffle(pool)
+            for a in pool:
+                open_seats = [i for i in others if len(hands_a[i]) < target_sizes[i]]
+                cands = [i for i in open_seats if a[1] not in voids[i]] or open_seats
+                if cands:
+                    pick = min(cands, key=lambda i: (len(hands_a[i]) - target_sizes[i], rng.random()))
+                    hands_a[pick].append(a)
 
         # Convert aliases to simulated Card objects
         cid = 10000
@@ -979,6 +1046,7 @@ for _s in range(4):
             elif _s == 1 and _r == 11:
                 _DH_I_KIND[_cc] = 2
                 _DH_I_UNIT_VAL[_cc] = 100 << _e
+                _DH_I_R1_BAN[_cc] = True
             elif _s == 2 and _r == 12:
                 _DH_I_KIND[_cc] = 4
                 _DH_I_UNIT_VAL[_cc] = -100 << _e

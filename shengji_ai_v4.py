@@ -40,8 +40,10 @@ ai_sj_call = v2_policy.ai_sj_call
 _sj_lead_candidates = v3._sj_lead_candidates
 _sj_follow_candidates_v2 = v3._sj_follow_candidates_v2
 
-_ES_STR_TO_INT = {"TRUMP": 0, "S": 1, "H": 2, "D": 3, "C": 4}
-_INT_TO_ES_STR = ("TRUMP", "S", "H", "D", "C")
+# Must be the belief model's own encoding: hard voids and tractor checks cross over as these ints.
+_ES_STR_TO_INT = v1._ES_TO_INT
+_INT_TO_ES_STR = v1._INT_TO_ES
+_required_pairs_i = v1._required_pairs_i
 
 
 def _score_bury_v4(hand: Sequence[SCard], buried: Sequence[SCard], ts: Optional[str], tr: str) -> float:
@@ -459,11 +461,9 @@ def _fast_tree_cands_i(hand: List[int], lead: List[int], a_es, a_ord, a_pts, a_i
         seen = set()
         for reverse_p in (False, True):
             chosen = []
-            if req_prs:
-                p_list = list(reversed(prs)) if reverse_p else prs
-                for _, pai in p_list[:req_prs]:
-                    chosen.append(pai)
-                    chosen.append(pai)
+            for pai in _required_pairs_i(prs, lead_prs, not reverse_p):
+                chosen.append(pai)
+                chosen.append(pai)
             rem = list(in_s)
             for x in chosen:
                 rem.remove(x)
@@ -736,14 +736,13 @@ def _rollout_pick_i(
             )
         return in_s + out_s[:rem]
 
-    # Exact pair obligation when enough cards in suit
+    # Exact pair & tractor obligation when enough cards in suit
     prs = _pairs_i(in_s, a_ord)
     lead_prs = _pairs_i(lead, a_ord)
     in_low = sorted(in_s, key=lambda x: (1 if a_pts[x] else 0, a_ord[x]))
     if lead_prs and prs:
-        req = min(len(lead_prs), len(prs))
         picked: List[int] = []
-        for _, pai in prs[:req]:
+        for pai in _required_pairs_i(prs, lead_prs, True):
             picked.append(pai)
             picked.append(pai)
         rem_l = list(in_low)
@@ -869,7 +868,7 @@ def ai_sj_play(
         node = root
         depth = 0
         last_winner = room.leader
-        last_win_cards: List[int] = []
+        last_lead_cards: List[int] = []
         aborted = False
 
         # 1. Tree phase
@@ -950,10 +949,7 @@ def ai_sj_play(
             if len(trick) == 4:
                 ww = _resolve_trick_i(trick, ts, tr, a_es, a_ord, aliases)
                 last_winner = ww
-                for s_t, cs_t in trick:
-                    if s_t == ww:
-                        last_win_cards = cs_t
-                        break
+                last_lead_cards = trick[0][1]
                 if (ww & 1) != dealer_team:
                     for _, cs_t in trick:
                         for ai in cs_t:
@@ -989,10 +985,7 @@ def ai_sj_play(
             if len(trick) == 4:
                 ww = _resolve_trick_i(trick, ts, tr, a_es, a_ord, aliases)
                 last_winner = ww
-                for s_t, cs_t in trick:
-                    if s_t == ww:
-                        last_win_cards = cs_t
-                        break
+                last_lead_cards = trick[0][1]
                 if (ww & 1) != dealer_team:
                     for _, cs_t in trick:
                         for ai in cs_t:
@@ -1003,9 +996,9 @@ def ai_sj_play(
             else:
                 cur = (cur + 1) & 3
 
-        if (last_winner & 1) != dealer_team and last_win_cards and k_pts > 0:
-            sc_win = [SCard(j, aliases[ai]) for j, ai in enumerate(last_win_cards)]
-            def_score += k_pts * kitty_multiplier(sc_win, ts, tr)
+        if (last_winner & 1) != dealer_team and last_lead_cards and k_pts > 0:
+            sc_lead = [SCard(j, aliases[ai]) for j, ai in enumerate(last_lead_cards)]
+            def_score += k_pts * kitty_multiplier(sc_lead, ts, tr)
 
         reward = v3._exact_terminal_value(def_score, threshold, step, i_am_defender)
         bp = node

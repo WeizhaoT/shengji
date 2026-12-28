@@ -483,8 +483,6 @@ body.mode-game {
   border-radius: 5px;
   margin-left: 2px;
 }
-.p-badge.auto { background: #38bdf8; color: #082f49; }
-.p-badge.auto-once { background: #7dd3fc; color: #082f49; }
 .auto-menu-wrap {
   position: relative;
   display: inline-flex;
@@ -923,12 +921,49 @@ body.mode-game {
   z-index: 30;
 }
 
+.p-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: clamp(30px, 4.4vh, 42px);
+  height: clamp(30px, 4.4vh, 42px);
+  border-radius: 50%;
+  overflow: hidden;
+}
 .p-avatar {
   width: clamp(30px, 4.4vh, 42px);
   height: clamp(30px, 4.4vh, 42px);
   border-radius: 50%;
   object-fit: cover;
   border: 2px solid rgba(255, 255, 255, 0.45);
+}
+.p-avatar-wrap .p-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.p-auto-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.56);
+  pointer-events: none;
+}
+.p-auto-overlay svg {
+  width: 66%;
+  height: 66%;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+}
+.p-auto-overlay.auto-always {
+  color: #fde047;
+  box-shadow: inset 0 0 0 2px rgba(250, 204, 21, 0.85);
+}
+.p-auto-overlay.auto-once {
+  color: #7dd3fc;
+  box-shadow: inset 0 0 0 2px rgba(125, 211, 252, 0.9);
 }
 .p-meta { display: flex; flex-direction: column; gap: 2px; }
 .p-name { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 4px; justify-content: center; }

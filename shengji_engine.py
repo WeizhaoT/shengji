@@ -18,6 +18,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Tuple
 
 SUIT_ORDER: Dict[str, int] = {"C": 0, "D": 1, "S": 2, "H": 3}
@@ -177,7 +178,8 @@ def rank_order_in_suit(card: SCard, trump_suit: Optional[str], trump_rank: str) 
       14:    Small Joker (SJ)
       15:    Big Joker (BJ)
     Trump suit (NT):
-      12:    all level cards (级牌)
+      13:    all level cards (级牌): tied with each other, so two level pairs never form a
+             tractor, while SJ SJ + any level pair does
       14:    Small Joker (SJ)
       15:    Big Joker (BJ)
     """
@@ -186,9 +188,7 @@ def rank_order_in_suit(card: SCard, trump_suit: Optional[str], trump_rank: str) 
     if card.alias == SMALL_JOKER:
         return 14
     if card.rank == trump_rank:
-        if trump_suit and trump_suit != "NT" and card.suit == trump_suit:
-            return 13
-        return 12
+        return 13 if trump_suit == "NT" or card.suit == trump_suit else 12
     # Regular rank skipping trump_rank
     tr_val = RANK_VALUES[trump_rank]
     v = RANK_VALUES[card.rank]
@@ -329,42 +329,127 @@ def extract_tractor_orders(
     return tops
 
 
-def count_required_tractor_pairs(
-    hand_suit_cards: Sequence[SCard],
-    lead_tractor_lens: Sequence[int],
+def pair_order_counts(
+    suit_cards: Sequence[SCard],
     trump_suit: Optional[str],
     trump_rank: str,
-) -> Tuple[int, int]:
-    """Compute (min_tractors_of_lead_lengths, max_pairs_available) for strict follow check."""
-    # Simply check: for the longest required tractor length L, does hand have one?
-    # Build pair availability counts per order
-    by_alias: Dict[str, List[SCard]] = {}
-    for c in hand_suit_cards:
-        by_alias.setdefault(c.alias, []).append(c)
-    order_counts: Dict[int, int] = {}
-    for alias, grp in by_alias.items():
-        n_pairs = len(grp) // 2
-        if n_pairs > 0:
-            o = rank_order_in_suit(grp[0], trump_suit, trump_rank)
-            order_counts[o] = order_counts.get(o, 0) + n_pairs
+) -> Tuple[int, ...]:
+    """Number of pairs at each rank order (0..15) for cards of one effective suit."""
+    by_alias: Dict[str, int] = {}
+    order: Dict[str, int] = {}
+    for c in suit_cards:
+        by_alias[c.alias] = by_alias.get(c.alias, 0) + 1
+        order[c.alias] = rank_order_in_suit(c, trump_suit, trump_rank)
+    counts = [0] * 16
+    for alias, n in by_alias.items():
+        counts[order[alias]] += n // 2
+    return tuple(counts)
 
-    max_pairs = sum(order_counts.values())
-    req_tractor_pairs = 0
-    # Copy counts to greedily check tractor matchability
-    rem = dict(order_counts)
-    for L in sorted(lead_tractor_lens, reverse=True):
-        # Look for any consecutive run of length L in rem
-        matched = False
-        for start in sorted(rem.keys()):
-            if all(rem.get(start + k, 0) > 0 for k in range(L)):
-                for k in range(L):
-                    rem[start + k] -= 1
-                req_tractor_pairs += L
-                matched = True
+
+@lru_cache(maxsize=65536)
+def tractor_lens(pair_counts: Tuple[int, ...]) -> Tuple[int, ...]:
+    """Tractor lengths in a set of pairs, longest first (same split as `decompose_same_suit`)."""
+    left = list(pair_counts)
+    lens: List[int] = []
+    while True:
+        best_len = best_end = run = 0
+        for o, n in enumerate(left):
+            run = run + 1 if n else 0
+            if run > best_len:
+                best_len, best_end = run, o
+        if best_len < 2:
+            return tuple(lens)
+        lens.append(best_len)
+        for o in range(best_end - best_len + 1, best_end + 1):
+            left[o] -= 1
+
+
+@lru_cache(maxsize=65536)
+def match_tractors(
+    pair_counts: Tuple[int, ...],
+    lead_lens: Tuple[int, ...],
+    prefer_low: bool = False,
+) -> Tuple[Tuple[int, ...], Tuple[int, ...]]:
+    """Fit disjoint tractors of the led lengths (sorted descending) into the available pairs.
+
+    Single source of truth for BOTH follow obligations and trick resolution. Returns
+    (matched_lengths, top_orders) of the best arrangement: matched lengths are maximized
+    lexicographically (longest led tractor first), then top orders are maximized (or
+    minimized with `prefer_low`). All arrangements are considered, because taking the first
+    run that fits can strand the rest: 3+2+2 fits 2345 789 only as 789 + 23 + 45.
+
+    A led tractor longer than any available run is cancelled against the longest run there is,
+    and what is left of it is owed in the same way: a led 4-run takes 3 + 1 pairs if the hand
+    has a 3-run, otherwise 2 + 2. Such an answer never equals `lead_lens`: it follows but
+    cannot win.
+    """
+    if not lead_lens:
+        return (), ()
+    length, rest = lead_lens[0], lead_lens[1:]
+    best: Optional[Tuple[Tuple[int, ...], Tuple[int, ...]]] = None
+    starts = range(len(pair_counts) - length + 1)
+    for start in (starts if prefer_low else reversed(starts)):
+        if not all(pair_counts[start:start + length]):
+            continue
+        left = list(pair_counts)
+        for o in range(start, start + length):
+            left[o] -= 1
+        sub_lens, sub_tops = match_tractors(tuple(left), rest, prefer_low)
+        # Starts are visited in order of preference, so an equal match never replaces an earlier one.
+        if best is None or (length,) + sub_lens > best[0]:
+            best = ((length,) + sub_lens, (start + length - 1,) + sub_tops)
+            if best[0] == lead_lens:
                 break
-        if not matched:
-            break
-    return req_tractor_pairs, max_pairs
+    if best is None:
+        held = tractor_lens(pair_counts)
+        if not held:
+            return (), ()
+        owed = tuple(sorted((n for n in rest + (held[0], length - held[0]) if n >= 2), reverse=True))
+        return match_tractors(pair_counts, owed, prefer_low)
+    return best
+
+
+def build_legal_follow(
+    hand: Sequence[SCard],
+    lead_cards: Sequence[SCard],
+    trump_suit: Optional[str],
+    trump_rank: str,
+) -> List[SCard]:
+    """Construct one follow that always satisfies `validate_shengji_follow`, spending low cards first."""
+    need = len(lead_cards)
+    lead_suit = effective_suit(lead_cards[0], trump_suit, trump_rank)
+
+    def cheap(c: SCard) -> Tuple[bool, bool, int]:
+        return (
+            effective_suit(c, trump_suit, trump_rank) == "TRUMP",
+            c.points > 0,
+            rank_order_in_suit(c, trump_suit, trump_rank),
+        )
+
+    in_suit = sorted((c for c in hand if effective_suit(c, trump_suit, trump_rank) == lead_suit), key=cheap)
+    if len(in_suit) <= need:
+        others = sorted((c for c in hand if effective_suit(c, trump_suit, trump_rank) != lead_suit), key=cheap)
+        return in_suit + others[: need - len(in_suit)]
+
+    lead_comps = decompose_same_suit(lead_cards, trump_suit, trump_rank)
+    lead_lens = tuple(sorted((c.length for c in lead_comps if c.kind == "tractor"), reverse=True))
+    lead_pairs = sum(c.length for c in lead_comps if c.kind in ("tractor", "pair"))
+    groups: Dict[str, List[SCard]] = {}
+    for c in in_suit:
+        groups.setdefault(c.alias, []).append(c)
+    pairs = [g[:2] for g in groups.values() if len(g) >= 2]
+    lens, tops = match_tractors(pair_order_counts(in_suit, trump_suit, trump_rank), lead_lens, True)
+    picked: List[List[SCard]] = []
+    for length, top in zip(lens, tops):
+        for o in range(top - length + 1, top + 1):
+            pair = next(p for p in pairs if rank_order_in_suit(p[0], trump_suit, trump_rank) == o)
+            pairs.remove(pair)
+            picked.append(pair)
+    picked.extend(pairs[: max(0, lead_pairs - len(picked))])
+    move = [c for pair in picked for c in pair]
+    used = {c.card_id for c in move}
+    move.extend([c for c in in_suit if c.card_id not in used][: need - len(move)])
+    return move
 
 
 def is_single_suit(cards: Sequence[SCard], trump_suit: Optional[str], trump_rank: str) -> bool:
@@ -461,7 +546,6 @@ def validate_shengji_follow(
 
     # Otherwise check pairs & tractors matching inside led suit
     lead_comps = decompose_same_suit(lead_cards, trump_suit, trump_rank)
-    drawn_comps = decompose_same_suit(drawn_in_suit, trump_suit, trump_rank)
 
     lead_tractor_lens = [c.length for c in lead_comps if c.kind == "tractor"]
     lead_total_pairs = sum(c.length for c in lead_comps if c.kind in ("tractor", "pair"))
@@ -473,18 +557,11 @@ def validate_shengji_follow(
         return "must_follow_pair"
 
     if lead_tractor_lens:
-        req_t_pairs, _ = count_required_tractor_pairs(hand_in_suit, lead_tractor_lens, trump_suit, trump_rank)
-        if req_t_pairs >= 2:
-            # Check that drawn contains at least a tractor of matching length when possible
-            max_lead_t = max(lead_tractor_lens)
-            hand_tops = extract_tractor_orders(hand_in_suit, trump_suit, trump_rank, max_lead_t)
-            drawn_tops = extract_tractor_orders(drawn_in_suit, trump_suit, trump_rank, max_lead_t)
-            if hand_tops and not drawn_tops:
-                return "must_follow_tractor"
-            # Check full tractor count if possible
-            drawn_t_pairs = sum(c.length for c in drawn_comps if c.kind == "tractor")
-            if req_t_pairs > drawn_t_pairs and len(lead_tractor_lens) == 1:
-                return "must_follow_tractor"
+        lens = tuple(sorted(lead_tractor_lens, reverse=True))
+        owed, _ = match_tractors(pair_order_counts(hand_in_suit, trump_suit, trump_rank), lens)
+        shown, _ = match_tractors(pair_order_counts(drawn_in_suit, trump_suit, trump_rank), lens)
+        if shown != owed:
+            return "must_follow_tractor"
 
     return None
 
@@ -498,25 +575,20 @@ def _matches_structure_in_suit(
     """If `cards` can match the led component structure (for trump killing or same-suit beating),
     return comparable strength tuple (tier, length, top_order) for the highest-tier component.
     """
-    lead_t_lens = sorted((c.length for c in lead_comps if c.kind == "tractor"), reverse=True)
+    lead_t_lens = tuple(sorted((c.length for c in lead_comps if c.kind == "tractor"), reverse=True))
     lead_pair_cnt = sum(1 for c in lead_comps if c.kind == "pair")
     lead_total_pairs = sum(c.length for c in lead_comps if c.kind in ("tractor", "pair"))
 
-    comps = decompose_same_suit(cards, trump_suit, trump_rank)
     total_pairs = count_pairs_in_suit(cards)
     if total_pairs < lead_total_pairs:
         return None
 
-    # Verify tractor lengths can be formed from `cards`
+    # All led tractors must fit at once; strength is the longest one's top in the best such fit
     if lead_t_lens:
-        req_t_pairs, _ = count_required_tractor_pairs(cards, lead_t_lens, trump_suit, trump_rank)
-        if req_t_pairs < sum(lead_t_lens):
+        lens, tops = match_tractors(pair_order_counts(cards, trump_suit, trump_rank), lead_t_lens)
+        if lens != lead_t_lens:
             return None
-        max_len = lead_t_lens[0]
-        tops = extract_tractor_orders(cards, trump_suit, trump_rank, max_len)
-        if not tops:
-            return None
-        return (2, max_len, max(tops))
+        return (2, lens[0], tops[0])
 
     if lead_pair_cnt > 0:
         by_a: Dict[str, int] = {}
@@ -565,9 +637,9 @@ def resolve_shengji_trick(
     return best_seat
 
 
-def kitty_multiplier(winning_cards: Sequence[SCard], trump_suit: Optional[str], trump_rank: str) -> int:
-    """Standard Wikipedia 抠底 multiplier: single=2, pair=4, k-pair tractor=2^(k+1)."""
-    comps = decompose_same_suit(winning_cards, trump_suit, trump_rank)
+def kitty_multiplier(lead_cards: Sequence[SCard], trump_suit: Optional[str], trump_rank: str) -> int:
+    """抠底 multiplier by the pattern LED to the last trick: single=2, pair=4, k-pair tractor=2^(k+1)."""
+    comps = decompose_same_suit(lead_cards, trump_suit, trump_rank)
     if not comps:
         return 2
     top = comps[0]
@@ -684,6 +756,7 @@ class ShengjiRoom:
         self.trick_history: List[dict] = []
         self.seat_voids: List[set] = [set(), set(), set(), set()]
         self.call_history: List[dict] = []
+        self.public_log: List[dict] = []  # calls, passes and failed throws in the order they happened
         self.buried_record: List[str] = []
         self.initial_hands: List[List[dict]] = [[], [], [], []]
         self.last_trick_winner: Optional[int] = None
@@ -837,6 +910,7 @@ class ShengjiRoom:
         self.trick_history: List[dict] = []
         self.seat_voids: List[set] = [set(), set(), set(), set()]
         self.call_history: List[dict] = []
+        self.public_log: List[dict] = []  # calls, passes and failed throws in the order they happened
         self.buried_record: List[str] = []
         self.initial_hands: List[List[dict]] = [[], [], [], []]
         self.last_trick_winner = None
@@ -950,6 +1024,20 @@ class ShengjiRoom:
             self._bump()
         return seat, card, done
 
+    def _log_public(
+        self, kind: str, seat: int, cards: Sequence[SCard] = (), strength: int = 0, suit: Optional[str] = None,
+    ) -> None:
+        self.public_log.append({
+            "type": kind, "seat": seat, "aliases": [c.alias for c in cards], "strength": strength, "suit": suit,
+            "trick": len(self.trick_history) if self.phase == SPhase.PLAYING else -1,
+        })
+
+    def _can_ever_reinforce(self, strength: int, suit: str) -> bool:
+        """Whether some hand could raise its own call: single -> pair (2 decks) or small -> big jokers."""
+        if self.config.num_decks == 1:
+            return (strength, suit) == (2, "NT")
+        return strength == 1 or (strength, suit) == (3, "NT")
+
     def submit_call(
         self,
         seat: int,
@@ -972,6 +1060,8 @@ class ShengjiRoom:
             # Pass is only allowed once all cards have been dealt
             if self.phase != SPhase.CALLING:
                 return False, "still_dealing", None
+            if not info.passed_call:
+                self._log_public("PASS", seat)
             info.passed_call = True
             self._bump()
             advanced = False
@@ -1015,11 +1105,15 @@ class ShengjiRoom:
             "strength": strength,
             "aliases": [c.alias for c in chosen],
         })
+        self._log_public("CALL", seat, chosen, strength, suit)
         # Reset everyone else's pass flag so they can counter!
         for s in self.seats:
             assert s is not None
             s.passed_call = False
             s.hand = sort_shengji_hand(s.hand, self.trump_suit, self.trump_rank)
+        # Nobody has to wait for a caller who has nothing left to do. Decided from public facts only:
+        # a small-joker caller stays on the clock, since not waiting would reveal who lacks big jokers.
+        info.passed_call = not self._can_ever_reinforce(strength, suit)
 
         # If max possible strength reached (pair of Big Jokers in 2-deck, single Big Joker in 1-deck)
         max_strength = 4 if self.config.num_decks == 2 else 3
@@ -1051,6 +1145,8 @@ class ShengjiRoom:
             return {"redeal": False, "advanced": False}
         for s in self.seats:
             if s is not None:
+                if not s.passed_call:
+                    self._log_public("PASS", s.seat)
                 s.passed_call = True
         redeal = self._finalize_calling()
         return {"redeal": redeal, "advanced": True}
@@ -1108,7 +1204,6 @@ class ShengjiRoom:
         self.kitty = buried
         self.buried_record = [c.alias for c in buried]
         info.hand = sort_shengji_hand([c for c in info.hand if c.card_id not in buried_ids], self.trump_suit, self.trump_rank)
-        info.auto_play_once = False
         # Snapshot exact 4-seat starting playing hands (4x25 + 8 kitty = 108) for end-of-frame reveal
         self.initial_hands = [
             [c.to_dict() for c in (s.hand if s is not None else [])]
@@ -1191,6 +1286,7 @@ class ShengjiRoom:
                     seat, comps, lead_suit, hands, self.trump_suit, self.trump_rank
                 )
                 if beaten_comp is not None:
+                    self._log_public("FAILED_THROW", seat, drawn)
                     attempted_sorted = sort_shengji_hand(drawn, self.trump_suit, self.trump_rank)
                     forced_sorted = sort_shengji_hand(beaten_comp.cards, self.trump_suit, self.trump_rank)
                     self.last_throw_warning = {
@@ -1231,7 +1327,6 @@ class ShengjiRoom:
 
         if not is_auto:
             info.timeout_streak = 0
-            info.auto_play_once = False
         drawn_ids = {c.card_id for c in drawn}
         info.hand = [c for c in info.hand if c.card_id not in drawn_ids]
         self.current_trick.append((seat, drawn))
@@ -1294,7 +1389,7 @@ class ShengjiRoom:
         assert self.dealer is not None
 
         winner = resolve_shengji_trick(self.current_trick, self.trump_suit, self.trump_rank)
-        winning_cards = next(cards for s, cards in self.current_trick if s == winner)
+        led_cards = list(self.current_trick[0][1])
 
         pts = sum(c.points for _, cards in self.current_trick for c in cards)
         dealer_team = team_of(self.dealer)
@@ -1337,7 +1432,7 @@ class ShengjiRoom:
             k_mult = 0
             kitty_bonus = 0
             if koudi:
-                k_mult = kitty_multiplier(winning_cards, self.trump_suit, self.trump_rank)
+                k_mult = kitty_multiplier(led_cards, self.trump_suit, self.trump_rank)
                 kitty_bonus = kitty_pts * k_mult
                 self.defender_score += kitty_bonus
             self._finish_frame_data = {

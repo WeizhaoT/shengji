@@ -37,14 +37,17 @@ from shengji_engine import (
     ShengjiConfig,
     ShengjiRoom,
     SPhase,
+    build_legal_follow,
     call_strength,
     check_throw_beaten_details,
     decompose_same_suit,
     effective_suit,
     kitty_multiplier,
+    match_tractors,
     rank_order_in_suit,
     resolve_shengji_trick,
     team_of,
+    tractor_lens,
     validate_shengji_follow,
 )
 
@@ -104,6 +107,9 @@ def clone_sj_view_for_ai(room: ShengjiRoom, seat: int) -> ShengjiRoom:
         {"seat": ch["seat"], "aliases": list(ch["aliases"]), "strength": ch.get("strength", 0), "suit": ch.get("suit")}
         for ch in room.call_history
     ]
+    view.public_log = [dict(e, aliases=list(e["aliases"])) for e in room.public_log]
+    view.deal_cursor = room.deal_cursor
+    view.deal_total = room.deal_total
     view.buried_record = list(room.buried_record) if (seat == room.dealer and room.buried_record) else []
 
     from shengji_engine import SSeatInfo
@@ -184,13 +190,6 @@ def _fast_resolve_trick(trick: Sequence[Tuple[int, Sequence[FCard]]], ts: Option
     # Exact engine fallback for throws / tractors / complex multi-card tricks
     sc_trick = [(s, [SCard(c[0], c[4]) for c in cs]) for s, cs in trick]
     return resolve_shengji_trick(sc_trick, ts, tr)
-
-
-def _fast_winning_cards(trick: Sequence[Tuple[int, Sequence[FCard]]], winner: int) -> Sequence[FCard]:
-    for s, cs in trick:
-        if s == winner:
-            return cs
-    return trick[0][1]
 
 
 def _pick_cards_by_key(hand: List[FCard], key: Tuple[str, ...]) -> Optional[List[FCard]]:
@@ -1368,9 +1367,7 @@ def _sj_follow_candidates_v2(room: ShengjiRoom, seat: int) -> List[List[SCard]]:
         singles_first = sorted(in_suit, key=lambda c: (len(by_a[c.alias]), 1 if c.points else 0, rank_order_in_suit(c, ts, tr)))
         try_add(singles_first[:need])
 
-    if not cands:
-        try_add((in_suit + out_suit)[:need])
-    return cands or [(in_suit + out_suit)[:need]]
+    return cands or [build_legal_follow(hand, lead, ts, tr)]
 
 
 def _sj_signal_bonus(room: ShengjiRoom, seat: int, cand: List[SCard]) -> float:
@@ -1417,6 +1414,54 @@ def _sj_signal_bonus(room: ShengjiRoom, seat: int, cand: List[SCard]) -> float:
 # =====================================================================
 # Fast Inner-Tree Candidate Gen & Tactical Rollout Policy (v2)
 # =====================================================================
+
+def _required_pairs_i(
+    prs: List[Tuple[int, int]], lead_prs: List[Tuple[int, int]], prefer_low: bool,
+) -> List[int]:
+    """Aliases of the pairs a follower must show: every led tractor it can answer, then plain pairs."""
+    req = min(len(lead_prs), len(prs))
+    if req == 0:
+        return []
+    picked: List[int] = []
+    if req >= 2:
+        lens = tractor_lens(_order_counts_i(lead_prs))
+        if lens:
+            matched, tops = match_tractors(_order_counts_i(prs), lens, prefer_low)
+            for length, top in zip(matched, tops):
+                for o in range(top - length + 1, top + 1):
+                    picked.append(next(ai for po, ai in prs if po == o and ai not in picked))
+    for _, ai in (prs if prefer_low else reversed(prs)):
+        if len(picked) >= req:
+            break
+        if ai not in picked:
+            picked.append(ai)
+    return picked
+
+
+def _order_counts_i(prs: List[Tuple[int, int]]) -> Tuple[int, ...]:
+    counts = [0] * 16
+    for o, _ in prs:
+        counts[o] += 1
+    return tuple(counts)
+
+
+def _fast_follow_in_suit(in_s: List[FCard], lead: List[FCard], prefer_low: bool) -> List[FCard]:
+    """Legal follow with more led-suit cards than needed: owed tractors and pairs first, then filler."""
+    need = len(lead)
+
+    def pairs_of(cards: List[FCard]) -> List[Tuple[int, str]]:
+        seen: Set[str] = set()
+        prs = [(c[2], c[4]) for c in cards if c[4] in seen or seen.add(c[4])]
+        return sorted(prs)
+
+    owed = set(_required_pairs_i(pairs_of(in_s), pairs_of(lead), prefer_low))
+    picked = [c for c in in_s if c[4] in owed]
+    if prefer_low:
+        fill = sorted(in_s, key=lambda x: (1 if x[3] else 0, x[2]))
+    else:
+        fill = sorted(in_s, key=lambda x: (-x[2], x[3]))
+    return picked + [c for c in fill if c[4] not in owed][:need - len(picked)]
+
 
 def _fast_tree_cands(hand: List[FCard], lead: List[FCard], ts: Optional[str], tr: str, max_k: int = 6) -> List[List[FCard]]:
     """Lightweight legal move candidates for internal tree nodes (fast tuple ops)."""
@@ -1520,28 +1565,11 @@ def _fast_tree_cands(hand: List[FCard], lead: List[FCard], ts: Optional[str], tr
                         res.append(t_pairs[0])
         return res[:max_k]
 
-    in_s_low = sorted(in_s, key=lambda x: (1 if x[3] else 0, x[2]))
-    in_s_high = sorted(in_s, key=lambda x: (-x[2], x[3]))
-    res = [in_s_low[:need]]
-    if {x[4] for x in in_s_high[:need]} != {x[4] for x in in_s_low[:need]}:
-        res.append(in_s_high[:need])
-    # Respect pairs when lead contains a pair
-    by_a: Dict[str, List[FCard]] = {}
-    for c in in_s:
-        by_a.setdefault(c[4], []).append(c)
-    pairs = [g[:2] for g in by_a.values() if len(g) >= 2]
-    if pairs:
-        flat = [c for p in sorted(pairs, key=lambda p: p[0][2]) for c in p]
-        picked = flat[:need]
-        used = {x[0] for x in picked}
-        for c in in_s_low:
-            if len(picked) >= need:
-                break
-            if c[0] not in used:
-                picked.append(c)
-                used.add(c[0])
-        # Strictly verify pair count legality!
-        res.insert(0, picked)
+    low = _fast_follow_in_suit(in_s, lead, True)
+    high = _fast_follow_in_suit(in_s, lead, False)
+    res = [low]
+    if sorted(x[4] for x in high) != sorted(x[4] for x in low):
+        res.append(high)
     return res[:max_k]
 
 
@@ -1691,26 +1719,7 @@ def _rollout_pick_v2(
             )
         return in_s + out_sorted[:rem]
 
-    # Strictly follow required pairs in suit
-    by_a: Dict[str, List[FCard]] = {}
-    for c in in_s:
-        by_a.setdefault(c[4], []).append(c)
-    lead_has_pair = len({c[4] for c in lead}) < len(lead)
-    in_low = sorted(in_s, key=lambda x: (1 if x[3] else 0, x[2]))
-    if lead_has_pair:
-        pairs = sorted([g[:2] for g in by_a.values() if len(g) >= 2], key=lambda p: p[0][2])
-        if pairs:
-            flat = [c for p in pairs for c in p]
-            picked = flat[:need]
-            used = {x[0] for x in picked}
-            for c in in_low:
-                if len(picked) >= need:
-                    break
-                if c[0] not in used:
-                    picked.append(c)
-                    used.add(c[0])
-            return picked
-    return in_low[:need]
+    return _fast_follow_in_suit(in_s, lead, True)
 
 
 # =====================================================================
@@ -1790,7 +1799,7 @@ def ai_sj_play(
         node = root
         depth = 0
         last_winner = room.leader
-        last_win_cards: Sequence[FCard] = ()
+        last_lead_cards: Sequence[FCard] = ()
 
         # 1. Selection & Expansion inside SO-ISMCTS tree
         while depth < max_tree_depth and hands[cur]:
@@ -1872,7 +1881,7 @@ def ai_sj_play(
             if len(trick) == 4:
                 winner = _fast_resolve_trick(trick, ts, tr)
                 last_winner = winner
-                last_win_cards = _fast_winning_cards(trick, winner)
+                last_lead_cards = trick[0][1]
                 if team_of(winner) != dealer_team:
                     def_score += sum(c[3] for _, cs in trick for c in cs)
                 trick = []
@@ -1900,7 +1909,7 @@ def ai_sj_play(
             if len(trick) == 4:
                 winner = _fast_resolve_trick(trick, ts, tr)
                 last_winner = winner
-                last_win_cards = _fast_winning_cards(trick, winner)
+                last_lead_cards = trick[0][1]
                 if team_of(winner) != dealer_team:
                     def_score += sum(c[3] for _, cs in trick for c in cs)
                 trick = []
@@ -1910,11 +1919,11 @@ def ai_sj_play(
                 cur = (cur + 1) % 4
 
         # Apply exact koudi bonus!
-        if team_of(last_winner) != dealer_team and last_win_cards and kitty_fc:
+        if team_of(last_winner) != dealer_team and last_lead_cards and kitty_fc:
             k_pts = sum(c[3] for c in kitty_fc)
             if k_pts > 0:
-                sc_win = [SCard(c[0], c[4]) for c in last_win_cards]
-                def_score += k_pts * kitty_multiplier(sc_win, ts, tr)
+                sc_lead = [SCard(c[0], c[4]) for c in last_lead_cards]
+                def_score += k_pts * kitty_multiplier(sc_lead, ts, tr)
 
         reward = _sj_eval_terminal(float(def_score), threshold, step, i_am_defender)
 
