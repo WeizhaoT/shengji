@@ -1,0 +1,22 @@
+{
+  "dh": {
+    "best": {
+      "file": "models/dh_net.npz",
+      "sha256": "6b7a6f3d6b3fa128c05a8761b774dc84b00a8629f0c3f5f6abcc1cc674a14e75",
+      "result": "+48.4 ± 10.0 points per frame against classic (400 new dev deals, all 6 seatings, 2026-12-29)"
+    },
+    "classic": {
+      "result": "+65.0 ± 11.3 points per frame against the fixed baseline `current` (300 final deals), then +44.4 ± 14.8 from searched card passing (300 new dev deals)"
+    }
+  },
+  "sj": {
+    "best": {
+      "file": "models/sj_net.npz",
+      "sha256": "2844c0d84b1a08b9d71af8d142abfb4dc92b3e408c027cc8db2ba6cbfd62ffa4",
+      "result": "+0.044 ± 0.022 levels per hand against classic (500 new dev deals, both seatings, 0.15 s per play)"
+    },
+    "classic": {
+      "result": "+0.070 ± 0.024 levels per hand against the fixed baseline `current` (400 new dev deals, 0.6 s per play)"
+    }
+  }
+}

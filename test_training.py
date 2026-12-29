@@ -12,7 +12,7 @@ import advanced_ai
 import shengji_ai
 import vector_encoder as ve
 from shengji_bot import belief
-from training import env, evaluate, runtime, selfplay, stats
+from training import env, evaluate, monitor, runtime, selfplay, stats
 from training.runtime import NetAgent, NumpyNet, blank_unused
 
 try:
@@ -199,6 +199,19 @@ class TestNetwork(unittest.TestCase):
             others = [s for s in range(4) if s not in (seat, next_seat)]
             self.assertGreater(sum(f[next_seat] for f in found), 5 * sum(f[s] for f in found for s in others))
 
+    def test_blend_prepares_like_the_game_ai(self):
+        """Before the first trick a blend must act exactly like the AI it is compared with, or matches do not measure the network."""
+        for game, module in (("dh", "dh_ai_v2"), ("sj", "shengji_ai_v8")):
+            blend, plain, log = env.make_agent(f"blend:{self.path[game]}"), env.make_agent(f"module:{module}"), []
+            for agent in (blend, plain):
+                room = env.new_room(game, 57, 2)
+                log.append([])
+                env.prepare(room, [agent] * 4, lambda room, s, ids: log[-1].append(list(ids)) or ids)
+                log[-1].append([sorted(c.card_id for c in x.hand) for x in room.seats])
+            self.assertEqual(*log)
+            for step in ("trade", "expose") if game == "dh" else ("call", "bury"):
+                self.assertIsNot(getattr(type(blend), step), getattr(env.Agent, step))
+
     def test_blend_sees_no_hidden_card(self):
         for game, budget in (("dh", "worlds=8"), ("sj", "iters=16")):
             room, auto = env.new_room(game, 33), env.make_agent("auto")
@@ -350,6 +363,15 @@ class TestTieBreak(unittest.TestCase):
         self.assertEqual(plain["margin"], tied["margin"])
         self.assertAlmostEqual(plain["deal_win_rate"], 0.5)
         self.assertAlmostEqual(tied["deal_win_rate"], 2 / 3)
+
+
+class MonitorTest(unittest.TestCase):
+    def test_ranking_links_agents_through_common_opponents(self):
+        def match(margin):
+            return {"deals": {i: margin + (-1) ** i for i in range(50)}, "points": [(0.0, 50)], "ms": {n: 1.0 for n in "abcxy"}}
+        found = monitor.rank({("b", "a"): match(10.0), ("c", "b"): match(5.0), ("x", "y"): match(99.0)}, "a")  # x and y met nobody else
+        self.assertEqual([(r["name"], round(r["margin"], 6), r["direct"]) for r in found["rows"]], [("c", 15.0, False), ("b", 10.0, True)])
+        self.assertAlmostEqual(found["rows"][0]["se"], 2 ** 0.5 * found["rows"][1]["se"])
 
 
 if __name__ == "__main__":

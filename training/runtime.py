@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import random
 import time
 from typing import Dict, List, Optional
@@ -23,7 +24,7 @@ def blank_unused(v: Dict[str, np.ndarray], game: str) -> None:
 
 class NumpyNet:
     def __init__(self, path: str):
-        with np.load(path) as f:
+        with np.load(path if os.path.exists(path) else env.WEB / path) as f:
             self.w = {k: f[k].astype(np.float32) for k in f.files if k != "config"}
             self.config = json.loads(str(f["config"]))
         self._history: Dict[int, tuple] = {}
@@ -192,6 +193,12 @@ class BlendAgent(NetAgent):
         game = self.net.config["game"]
         self.search, self.w, self.budget = ScoredSearch(game), w, dict(worlds=worlds, sec=sec, iters=iters)
         self.unit, self.belief = 100.0 if game == "dh" else 1.0, belief and game == "sj"
+
+    # Everything before the first trick is the game AI's own search or rule, as in the AI this agent is compared with.
+    def trade(self, room, seat): return self.search.module.ai_dh_trade(room, seat)
+    def expose(self, room, seat): return self.search.module.ai_dh_expose(room, seat)
+    def call(self, room, seat): return self.search.module.ai_sj_call(self.search.module.clone_sj_view_for_ai(room, seat), seat)
+    def bury(self, room, seat): return self.search.module.ai_sj_bury(self.search.module.clone_sj_view_for_ai(room, seat), seat)
 
     def play(self, room, seat):
         budget, known = dict(self.budget), {}

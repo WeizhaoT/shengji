@@ -11,7 +11,7 @@ from advanced_ai import clone_sj_view_for_ai
 
 class ScoredSearch:
     def __init__(self, game: str):
-        self.game = game
+        self.game, self.module = game, dh_ai_v2 if game == "dh" else shengji_ai_v8
 
     def __call__(self, room, seat: int, worlds: Optional[int] = None, sec: float = 0.15, iters: Optional[int] = None,
                  race: bool = True, belief: Optional[Callable[[dict], None]] = None) -> Tuple[List[int], List[Tuple[list, float]]]:

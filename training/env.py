@@ -17,6 +17,7 @@ An agent spec is `name[:argument][?key=value&key=value]`:
                                 sj: the network also guesses the hidden hands that the search samples (belief=0: off)
   setup:PATH.npz[?play=SPEC&gate=5]   exposes (dh) or calls (sj) with a network trained on `selfplay --phase setup`;
                                 everything else is done by `play` (default current; put it last, it may hold its own options)
+  @dh_best, @sj_best            the strongest AIs so far (network + search); @dh_classic, @sj_classic: search only. See best_ai.py
   @NAME                         the spec saved under NAME in agents.json; use it where a spec is nested (base=@NAME)
 """
 from __future__ import annotations
@@ -83,7 +84,7 @@ def new_room(game: str, seed: int, decks: int = 2):
 class Agent:
     """Every method returns card ids. Methods read only what `seat` may know."""
 
-    def trade(self, room, seat): return advanced_ai.ai_dh_trade(room, seat)
+    def trade(self, room, seat): return advanced_ai._ai_dh_trade_v1(room, seat)
     def expose(self, room, seat): return advanced_ai._ai_dh_expose_v1(room, seat)
     def call(self, room, seat): return shengji_ai_v6.ai_sj_call(shengji_ai_v6.clone_sj_view_for_ai(room, seat), seat)
     def bury(self, room, seat): return shengji_ai_v6.ai_sj_bury(shengji_ai_v6.clone_sj_view_for_ai(room, seat), seat)
@@ -98,6 +99,7 @@ class AutoAgent(Agent):
 
 
 class FastAgent(Agent):
+    def trade(self, room, seat): return dh_ai_v2.ai_dh_trade(room, seat, 60)
     def expose(self, room, seat): return dh_ai_v2.ai_dh_expose(room, seat, 30)
 
     def play(self, room, seat):
@@ -109,7 +111,7 @@ class ModuleAgent(Agent):
         self.dh, self.sj, self.sec, self.iters = dh, sj, sec, iters
         self.worlds = {} if worlds is None else {"num_worlds": worlds}  # none: the module's own default
 
-    def trade(self, room, seat): return getattr(self.dh, "ai_dh_trade", advanced_ai.ai_dh_trade)(room, seat)
+    def trade(self, room, seat): return getattr(self.dh, "ai_dh_trade", advanced_ai._ai_dh_trade_v1)(room, seat)
     def expose(self, room, seat): return getattr(self.dh, "ai_dh_expose", advanced_ai._ai_dh_expose_v1)(room, seat)
     def call(self, room, seat): return self.sj.ai_sj_call(self.sj.clone_sj_view_for_ai(room, seat), seat)
     def bury(self, room, seat): return self.sj.ai_sj_bury(self.sj.clone_sj_view_for_ai(room, seat), seat)

@@ -200,12 +200,12 @@ class BaseConnectionManager:
         self._auto_play_task = None
 
     def _snapshot_search(self, seat: int, mode: str = "PLAY") -> Callable[[], List[int]]:
-        """The AI's search (PLAY, or EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
+        """The AI's search (PLAY; dh also TRADE and EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
         if self.game_type == "shengji":
             view = clone_sj_view_for_ai(self.room, seat)
             return lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET)
         view = copy.deepcopy(self.room)
-        return lambda: (ai_dh_play if mode == "PLAY" else ai_dh_expose)(view, seat)
+        return lambda: {"PLAY": ai_dh_play, "TRADE": ai_dh_trade, "EXPOSE": ai_dh_expose}[mode](view, seat)
 
     async def _ai_search_suggest_task(
         self,
@@ -227,6 +227,7 @@ class BaseConnectionManager:
                 return
             phase = self.room.phase.value
             if not (phase == "PLAYING" and self.room.current_turn == seat if mode == "PLAY"
+                    else phase == "TRADING" and info.trade_out is None if mode == "TRADE"
                     else phase == "EXHIBITING" and not info.has_shown):
                 return
             await self._send_json(
@@ -247,9 +248,6 @@ class BaseConnectionManager:
                 return ai_sj_call(view, seat)
             if mode == "BURY":
                 return ai_sj_bury(view, seat)
-            return []
-        if mode == "TRADE":
-            return ai_dh_trade(self.room, seat)
         return []
 
     def _on_turn_ready(self) -> None:
@@ -745,7 +743,7 @@ class ConnectionManager(BaseConnectionManager):
                     return
                 if mode == "PLAY" and turn_seq is not None and turn_seq != self.room.turn_seq:
                     return
-                if mode in ("PLAY", "EXPOSE"):
+                if mode in ("PLAY", "TRADE", "EXPOSE"):
                     if mode == "PLAY" and (self.room.phase != GamePhase.PLAYING or self.room.current_turn != seat):
                         return
                     search = self._snapshot_search(seat, mode)

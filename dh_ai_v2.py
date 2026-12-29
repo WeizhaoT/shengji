@@ -7,7 +7,7 @@ What differs, with the strength it brought in matches against version 1 in train
 * 300 deals per move instead of 48. The choice is a difference between averages, and with 48 deals chance decided too often.
 * The fast rule's weights were tuned over whole frames. It no longer wins or leads the sheep (JD) while a higher diamond
   is still to come, and it leads low spades to drive out the pig (QS).
-* Exposures are chosen by the same kind of search instead of by fixed conditions on the hand.
+* Exposures and the three passed cards are chosen by the same kind of search instead of by fixed rules.
 * The hand-written corrections of single plays and the extra weight on the worst deals are gone; with a better
   fast rule and more deals they only added error.
 
@@ -21,11 +21,14 @@ from __future__ import annotations
 import ctypes
 import itertools
 import math
+import random
 import time
+from collections import Counter
 from typing import List, Optional, Sequence, Tuple
 
 import advanced_ai as v1
 import playout_kernel
+from game_engine import RANK_ALIASES, Card
 
 NUM_WORLDS = 300
 PYTHON_TIME_BUDGET = 1.2  # seconds per move without the C kernel
@@ -391,7 +394,23 @@ def ai_dh_play(room, seat: int, num_worlds: Optional[int] = None) -> List[int]:
     return [c.card_id for c in plays[scores.index(max(scores))]]
 
 
-# ------------------------------------------------------------------ exposing
+# ------------------------------------------------------------------ before the first trick
+
+def _whole_frame_scores(plans, t: Table) -> List[float]:
+    """Average result of each plan. A plan is a list of complete deals; the k-th deals of all plans belong together."""
+    scores = []
+    for worlds in plans:
+        by_leader, total = {}, 0.0
+        for k, world in enumerate(worlds):
+            holders = [i for i in range(4) if OPENER in world[i]]
+            by_leader.setdefault(holders[k % len(holders)], []).append(world)
+        for t.leader, group in by_leader.items():
+            t.actor, t.first_round = t.leader, True
+            mean = _kernel_scores([[OPENER]], group, t) if KERNEL is not None else _python_scores([[OPENER]], group, t, math.inf)
+            total += mean[0] * len(group)
+        scores.append(total / len(worlds))
+    return scores
+
 
 EXPOSE_GATE = 0.0  # points per frame by which an exposure must beat exposing nothing
 
@@ -410,25 +429,16 @@ def score_exposures(room, seat: int, num_worlds: Optional[int] = None) -> Tuple[
     if len(options) == 1:
         return options, [0.0]
     n = num_worlds or (NUM_WORLDS if KERNEL is not None else 48)
-    t, by_leader = Table(room, seat), {}
-    for k, w in enumerate(v1._dh_sample_worlds(room, seat, num_worlds=n)):
-        world = [[v1._dh_card_code(c) for c in w[i]] for i in range(4)]
-        holders = [i for i in range(4) if OPENER in world[i]]
-        by_leader.setdefault(holders[k % len(holders)], []).append(world)
-    scores = []
-    for cards in options:
-        raised, total = list(range(156)), 0.0  # card after this exposure
+    worlds = [[[v1._dh_card_code(c) for c in w[i]] for i in range(4)] for w in v1._dh_sample_worlds(room, seat, num_worlds=n)]
+
+    def exposed(cards):
+        raised = list(range(156))  # card after this exposure
         for c in cards:
             same = range(126, 156) if c.is_heart else range(v1._dh_card_code(c) // 3 * 3, v1._dh_card_code(c) // 3 * 3 + 3)
             for code in same:
                 raised[code] = min(raised[code] + 1, code // 3 * 3 + 2)
-        for t.leader, worlds in by_leader.items():
-            t.actor, t.first_round = t.leader, True
-            changed = [[[raised[c] for c in h] for h in world] for world in worlds]
-            mean = _kernel_scores([[OPENER]], changed, t) if KERNEL is not None else _python_scores([[OPENER]], changed, t, math.inf)
-            total += mean[0] * len(worlds)
-        scores.append(total / sum(map(len, by_leader.values())))
-    return options, scores
+        return [[[raised[c] for c in h] for h in world] for world in worlds]
+    return options, _whole_frame_scores(map(exposed, options), Table(room, seat))
 
 
 def ai_dh_expose(room, seat: int, num_worlds: Optional[int] = None) -> List[int]:
@@ -436,3 +446,62 @@ def ai_dh_expose(room, seat: int, num_worlds: Optional[int] = None) -> List[int]
     options, scores = score_exposures(room, seat, num_worlds)
     best = scores.index(max(scores))
     return [c.card_id for c in options[best]] if scores[best] > scores[0] + EXPOSE_GATE else []
+
+
+def ai_dh_trade(room, seat: int, num_worlds: int = NUM_WORLDS) -> List[int]:
+    """Ids of the three cards to pass: version 1's choice, improved one card at a time over sampled deals.
+
+    The other seats are taken to pass by version 1's rule and nobody to expose. The result must beat version 1's choice on
+    fresh deals too, because the best of many candidates always looks better than it is.
+    """
+    rule, hand, gap = v1._ai_dh_trade_v1(room, seat), room.seats[seat].hand, room.trade_gap
+    if KERNEL is None or not gap or len(rule) != 3:
+        return rule
+    t, rng, decks = Table(room, seat), random.Random((room.frame_id * 1009) ^ (seat * 31) ^ 77), room.config.num_decks
+    own = Counter(v1._dh_card_code(c) for c in hand)
+    unseen = list((Counter({c: decks for c in range(0, 156, 3)}) - own).elements())
+    size, others = len(hand), [i for i in range(4) if i != seat]
+
+    def sample(n):
+        """Deals after the trade, still without this seat's own cards."""
+        deals = []
+        for _ in range(n):
+            rng.shuffle(unseen)
+            deal = [[] for _ in range(4)]
+            for k, i in enumerate(others):
+                cards = [Card(j, RANK_ALIASES[RANK[c] - 2], "CDSH"[SUIT[c]], 0) for j, c in enumerate(unseen[k * size:(k + 1) * size])]
+                passed = set(v1.trade_rule(cards, room.config))
+                for c in cards:
+                    deal[(i + gap) % 4 if c.card_id in passed else i].append(v1._dh_card_code(c))
+            deals.append(deal)
+        return deals
+
+    def scores(choices, deals):
+        def complete(choice):
+            kept = list((own - Counter(choice)).elements())
+            return [[h + (kept if i == seat else list(choice) if i == (seat + gap) % 4 else []) for i, h in enumerate(deal)]
+                    for deal in deals]
+        return _whole_frame_scores(map(complete, choices), t)
+
+    deals, ids = sample(num_worlds), set(rule)
+    start = best = tuple(sorted(v1._dh_card_code(c) for c in hand if c.card_id in ids))
+    seen = {start: scores([start], deals)[0]}
+    for _ in range(5):
+        near = {tuple(sorted(best[:k] + (new,) + best[k + 1:])) for k in range(3) for new in own - Counter(best)}
+        near = sorted(near - set(seen))
+        rough = dict(zip(near, scores(near, deals[:num_worlds // 6])))
+        found = sorted(near, key=rough.get, reverse=True)[:12]
+        seen.update(zip(found, scores(found, deals)))
+        if max(seen, key=seen.get) == best:
+            break
+        best = max(seen, key=seen.get)
+    if best != start:
+        old, new = scores([start, best], sample(2 * num_worlds))
+        if new > old:
+            want, rule = Counter(best), []
+            for c in hand:
+                code = v1._dh_card_code(c)
+                if want[code]:
+                    want[code] -= 1
+                    rule.append(c.card_id)
+    return rule

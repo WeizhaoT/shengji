@@ -11,6 +11,8 @@ commands are not listed; a run counts as active while its log keeps growing.
   labels.json   {"run name": "text to show"}
   queue.json    ["next task", ...]
   remote/*.json {"name", "seen" (unix time), "online", "note", "tasks": [[seconds, [argv...]]], "data": {folder: decisions}}
+In an evaluation .json you may add "a_label" / "b_label" for a version that has changed since, and "ranked": false for a test that
+was used to choose settings: the winner of such a choice looks better than it is.
 The page only reads files, and only this computer can open it.
 """
 from __future__ import annotations
@@ -30,6 +32,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 ACTIVE_S = 240      # a log that grew within this time belongs to a running training
+HERE = Path(__file__).resolve().parent
 CHART_RUNS = 6      # newest runs drawn per game; older ones stay in the table
 
 
@@ -38,6 +41,36 @@ def read_json(path: Path, default):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
+
+
+def rank(matches: Dict[tuple, dict], anchor: str) -> dict:
+    """matches: (a, b) -> {"deals": {seed: margin of a}, "points": [(margin, deals)], "ms": {name: ms}}."""
+    edges = [(a, b, m) for (a, b), m in matches.items() if len(m["deals"]) >= 40]
+    linked, grown = {anchor}, True
+    while grown:
+        new = {n for a, b, _ in edges for n in (a, b) if a in linked or b in linked}
+        grown, linked = not new <= linked, linked | new
+    edges = [e for e in edges if e[0] in linked]
+    names = sorted(linked - {anchor})
+    if not names:
+        return {"anchor": anchor, "rows": []}
+    A, y, points = np.zeros((len(edges), len(names))), np.zeros(len(edges)), np.zeros(len(edges))
+    for k, (a, b, m) in enumerate(edges):
+        x = np.array(list(m["deals"].values()))
+        se = max(float(x.std(ddof=1)) / len(x) ** 0.5, 1e-9)
+        for n, sign in ((a, 1), (b, -1)):
+            if n != anchor:
+                A[k, names.index(n)] = sign / se
+        y[k], points[k] = x.mean() / se, sum(p * n for p, n in m["points"]) / sum(n for _, n in m["points"]) / se
+    cov = np.linalg.pinv(A.T @ A)
+    margin, card_points = cov @ A.T @ y, cov @ A.T @ points
+    rows = []
+    for i, n in enumerate(names):
+        mine = [(a, b, m) for a, b, m in edges if n in (a, b)]
+        rows.append({"name": n, "margin": float(margin[i]), "se": float(cov[i, i] ** 0.5), "points": float(card_points[i]),
+                     "deals": sum(len(m["deals"]) for *_, m in mine), "direct": any(anchor in (a, b) for a, b, _ in mine), "ms": mine[-1][2]["ms"][n]})
+    rows.sort(key=lambda r: (-round(r["margin"], 3), -r["points"]))
+    return {"anchor": anchor, "rows": rows}
 
 
 def seconds(etime: str) -> int:
@@ -142,50 +175,36 @@ class State:
                              "path": str(d.resolve())})
         return rows
 
+    def side(self, r: dict, side: str) -> str:
+        """The name of an AI in a result: "a_label" / "b_label" in the file (for a version that has changed since), or its spec."""
+        spec = r[side]
+        if spec.startswith("@"):
+            spec = read_json(HERE / "agents.json", {}).get(spec[1:], spec)
+        return r.get(side + "_label") or self.label(short(spec))
+
     def results(self) -> List[dict]:
-        rows, self.ladder = [], {}
+        rows, self.matches = [], {"dh": {}, "sj": {}}
         for root in self.a.results:
             for f in Path(root).glob("*.json"):
                 r = read_json(f, {})
                 if "margin" in r:
-                    a = r.get("a_label") or self.label(short(r["a"]))
-                    self.add_deals(a, r)
+                    a, b = self.side(r, "a"), self.side(r, "b")
+                    if a != b and r.get("ranked", True) and "auto" not in (r["a"], r["b"]):  # `auto` is too weak to compare the best with
+                        m = self.matches[r["game"]].setdefault((a, b), {"deals": {}, "points": [], "ms": {}})
+                        m["deals"].update({d["seed"]: float(np.mean(d["margins"])) for d in r.get("per_deal", [])})  # a repeated deal counts once
+                        m["points"].append((r.get("points_margin") or 0.0, r["deals"]))
+                        m["ms"] = {a: r["ms_a"]["mean"], b: r["ms_b"]["mean"]}
                     rows.append({k: r.get(k) for k in ("game", "deals", "margin", "se", "set", "illegal_a", "points_margin", "points_se")}
-                                | {"a": a, "b": self.label(short(r["b"])), "ms": r["ms_a"]["mean"], "time": f.stat().st_mtime})
+                                | {"a": a, "b": b, "ms": r["ms_a"]["mean"], "time": f.stat().st_mtime})
         return sorted(rows, key=lambda r: -r["time"])
 
-    def add_deals(self, name: str, r: dict) -> None:
-        """Collect a test against the current AI or the rule policy, deal by deal (a repeated deal counts once)."""
-        raw = r["b"]
-        against = "current" if raw.startswith(("current", "@sj_current")) else "auto" if raw == "auto" else None
-        if against is None or raw == r["a"]:
-            return
-        e = self.ladder.setdefault((r["game"], name), {"current": {}, "auto": {}, "ms": 0.0, "points": {}})
-        for d in r.get("per_deal", []):
-            e[against][d["seed"]] = float(np.mean(d["margins"]))
-        if against == "current":
-            e["ms"] = r["ms_a"]["mean"]
-            if r.get("points_margin") is not None:
-                e["points"][r["first_seed"]] = (r["points_margin"], r["deals"])
-
     def ranking(self) -> dict:
-        """Everything tested on at least 40 deals against the current AI, best first (sj: equal levels -> card points)."""
-        def pooled(deals):
-            x = np.array(list(deals.values()))
-            return None if len(x) < 20 else {"margin": float(x.mean()), "se": float(x.std(ddof=1) / len(x) ** 0.5), "deals": len(x)}
+        """Strength above the game's AI (@dh_classic, @sj_classic), best first; equal levels in sj are ordered by card points.
 
-        out = {}
-        for game in ("dh", "sj"):
-            rows = []
-            for (g, name), e in self.ladder.items():
-                if g == game and len(e["current"]) >= 40:
-                    n = sum(k for _, k in e["points"].values())
-                    rows.append({"name": name, "ms": e["ms"], "current": pooled(e["current"]), "auto": pooled(e["auto"]),
-                                 "points": sum(p * k for p, k in e["points"].values()) / n if n else None})
-            rows.sort(key=lambda r: (-round(r["current"]["margin"], 3), -(r["points"] or 0)))
-            own = self.ladder.get((game, self.label("current" if game == "dh" else "current (sec=0.15)")))
-            out[game] = {"rows": rows[:6], "current_vs_auto": pooled(own["auto"]) if own else None}
-        return out
+        AIs that never met the game's AI are compared through common opponents: least squares over all matches, as in ratings.py.
+        """
+        saved = read_json(HERE / "agents.json", {})
+        return {game: rank(self.matches[game], self.label(short(saved.get(game + "_classic", "current")))) for game in ("dh", "sj")}
 
     # ---- commands
     def task(self, where: str, elapsed: float, argv: List[str], runs: List[dict], data: Dict[str, int]) -> Optional[dict]:

@@ -94,7 +94,7 @@ def main() -> None:
     p.add_argument("--game", choices=("dh", "sj"), required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--size", choices=(*SIZES, *T_SIZES), default="M")
-    p.add_argument("--init", help="checkpoint (.pt) to continue from")
+    p.add_argument("--init", help="network to continue from: best.pt, or an exported .npz such as models/dh_net.npz")
     p.add_argument("--epochs", type=float, default=12)
     p.add_argument("--batch", type=int, default=2048)
     p.add_argument("--lr", type=float, help="default: 1e-3 for S/M/L, 3e-4 for T sizes")
@@ -139,7 +139,12 @@ def main() -> None:
 
     net = make_net(a.game, a.size, a.dropout).to(a.device)
     if a.init:
-        net.load_state_dict(torch.load(a.init, map_location=a.device, weights_only=True))
+        if a.init.endswith(".npz"):
+            with np.load(a.init) as f:
+                start = {k: torch.from_numpy(f[k]) for k in f.files if k != "config"}
+        else:
+            start = torch.load(a.init, map_location=a.device, weights_only=True)
+        net.load_state_dict(start)
     # Validation: held-out deals of evenly spaced shards, fixed for the whole run.
     for q in paths[::max(1, len(paths) // 100)]:
         d = load([q], a.game)

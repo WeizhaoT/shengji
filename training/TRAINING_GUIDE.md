@@ -3,6 +3,8 @@
 **读者**：接手训练的 agent（Windows 11，一张 32 GB 显存的 NVIDIA GPU）。你不需要了解此前的讨论，读完本文即可开工。
 **约定**：所有命令都在仓库的 `web\` 目录下执行。`dh` = 拱猪牵羊（DoubleHearts），`sj` = 升级（Shengji），默认都是两副牌。
 
+**现在最强的 AI**：`@dh_best`、`@sj_best`（网络 + 搜索，权重在 [`models/`](../models/models.json)），传统版是 `@dh_classic`、`@sj_classic`。用法见 [`AGENTS.md`](../AGENTS.md)。新网络可以从 `models/*.npz` 接着训练，也必须赢过它们才算进步。
+
 如果本文与 [`logs/RL_AI_AGENT_PROMPT.md`](../logs/RL_AI_AGENT_PROMPT.md) 冲突，**训练流程和评测规则以本文为准**；那份文档里关于动作遗漏、概率校准的历史教训仍然有效，动手改候选动作前请先读。
 
 ---
@@ -92,12 +94,21 @@
 | 每步抽 1,000 副 | 比 300 副 +3 ± 13 分/局（90 副） | 300 副已经够了，不要再靠加算力 |
 | 快速打法第二轮调参 | 快速打法之间 +25 ± 1，完整 AI +8.5 ± 6.4（240 副） | 已采用 |
 | **拱猪亮牌也用搜索决定** | 比原规则 **+27 ± 12 分/局** | 已采用。要求多赚 15 分才亮反而差一些（+18 ± 12） |
+| **拱猪换牌也用搜索决定** | 出牌和亮牌相同，只改换牌：**+44 ± 15 分/局**（300 副新牌，p = 0.002）；原型在另外 240 副上 +55 ± 15 | 已采用。从原规则选的 3 张出发逐张替换，还要在新抽的牌上胜过原规则才改。每次约 1 秒；没有编译器时仍用原规则。上面的 final 测试是加入这项**之前**做的 |
+| **训练牌局必须和实战一致** | 换牌、亮牌改用搜索后，各出法的得分差距从 60 分变成 145 分，旧网络每次选牌的平均损失从 14 分升到 32 分；加搜索对 `dh_ai_v2` 只剩 +7 ± 13 分/局 | 每次改了换牌、亮牌或叫主，都要重新生成数据。用 `--actors fast "module:dh_ai_v2?worlds=60" --rollout fast` |
+| **拱猪：用新牌局的搜索评分微调（目前最强）** | 加搜索（w = 0.5）对 `dh_ai_v2`（搜索换牌）：32 万条标签 **+26 ± 10**，53 万条 **+48 ± 10**（各 400 副新牌） | 这就是 `@dh_best`（53 万条）。牌力还在随数据量上升，继续加数据。命令：`--labels search`、`--adv-only --lr 1e-4 --batch 256 --epochs 8`，从旧网络的 `best.pt` 开始 |
+| 同样的新数据从头训练 1,920 万参数 | 验证误差 0.596，490 万参数微调后为 0.515（同一批验证牌局） | 数据不够时大网络没有用 |
+| **搜索标签的噪声和速度**（Apple M4，9 个进程） | 拱猪：抽 60 副和 300 副，标签噪声都小到测不出，时间主要花在打牌上。升级：48 副的噪声约为信号的两成 | 拱猪用 `--worlds 100 --rate 1`，同样的牌局数标签多 2.5 倍；升级用 `--worlds 48 --rate 0.5` |
+| 快速打法在新牌局上重调 | 快速打法之间 +60 ± 6，接上搜索后 **−43 ± 10**（600 副） | 没有采用。调参目标不能是快速打法之间的输赢 |
+| 换牌、亮牌的推演里让各家按习惯亮牌 | −8 ± 11（400 副） | 没有采用，虽然 JD 实际上每局都有人亮 |
+| 升级：闲家用一对王叫无主 | 模拟每次多赚 0.10–0.22 级；用 v8 真打，叫法不同的 214 副 +0.03 ± 0.09 级 | 没有采用。用搜索决定叫主，模拟里也没有提升 |
 | 推演开头几步先试算每种出法，再决定怎么打 | 对 `current` −28 ± 11、−26 ± 11（试算 3 副，各 120 副） | 各家等于看着别人的牌打，结果更差，不要再试 |
 | 旧版拱猪 AI 看到所有人的牌也没变强 | −21 ± 29 分/局，160 局 | 当时样本太少，这个结论对新版不一定成立 |
 | 升级 AI 读对约一半暗牌 | +0.18 ± 0.05 级/局，88 副 | 猜牌有用，但上限不高 |
 | 只把升级的猜牌换成网络 | 猜牌更准（误差 1.390 → 1.363），牌力 +0.01 ± 0.05 级 | 单独做猜牌网络不值得，它只适合当辅助任务 |
-| **拱猪：网络 + 搜索，两者评分平均** | 旧搜索：对 `current` **+40 ± 10 分/局**（100 副）。新搜索：对 `dh_ai_v2` **+26 ± 8**（w = 0.5，共 360 副）、+35 ± 11（w = 0.3，120 副） | 目前最强（490 万参数）；网络和搜索的误差不同，平均后互相抵消 |
+| **拱猪：网络 + 搜索，两者评分平均** | 旧搜索：对 `current` **+40 ± 10 分/局**（100 副）。新搜索：对 `dh_ai_v2` **+26 ± 8**（w = 0.5，共 360 副）、+35 ± 11（w = 0.3，120 副） | 当时最强（490 万参数，原规则换牌；对 `dh_ai_v2` 的 360 副中有 240 副网络版的亮牌仍用旧规则）；网络和搜索的误差不同，平均后互相抵消 |
 | 只学搜索评分的网络，再加同一个搜索 | 对 `dh_ai_v2` +21 ± 10、+23 ± 9（各 120 副） | 和上一行没有可测出的差别 |
+| 训练数据再加到拱猪 73 万、升级约 70 万个真实结局标签 | 加搜索后：拱猪对 `dh_ai_v2`（原规则换牌）+21 ± 10、+15 ± 10；升级对 v8 +0.028 ± 0.023、+0.015 ± 0.023 级 | 都没有超过之前的网络。同样的结构和标签，再加数据已经测不出提升 |
 | 拱猪：两个网络取平均 | 比单个网络 −4 ± 9（240 副） | 没有好处 |
 | 拱猪：按别人出过的牌反推手牌 | 用拟合好的出牌模型修正抽样后，猜牌反而略差 | 网络猜牌也只比公开信息好约 4%，上限低，不要再试 |
 | 拱猪：只用网络，不搜索 | 对 `current` −22 ± 11（490 万）、−10 ± 20（1,920 万） | 单靠网络还不如现有 AI |
@@ -107,7 +118,7 @@
 | 升级叫主网络（4.3 万决策） | 解释比例只有 0.25% | 数据不足，或现有规则已经接近最好 |
 | **升级新版 `shengji_ai_v8.py`** | 对 `current` **+0.070 ± 0.024 级/局**（400 副新牌，p = 0.0025） | 不乱甩牌、队友绝门时更常毙、队友调主时用大牌接牌权。已采用 |
 | 升级：每步搜索时间加到 9 倍 | +0.106 ± 0.055 级/局 | 算力还有用。C 程序正是为此写的 |
-| **升级：网络 + v8 搜索** | 对 v8 **+0.044 ± 0.022 级**（500 副新牌，p = 0.025）；挑选权重时测得 +0.087，偏高 | 网络既给出牌评分，也决定抽样时怎么猜暗牌（误差比 v8 低 8%）。只用评分 −0.003 ± 0.035，只用猜牌 +0.025 ± 0.034 |
+| **升级：网络 + v8 搜索** | 对 v8 **+0.044 ± 0.022 级**（500 副新牌，p = 0.025）；挑选权重时测得 +0.087，偏高 | 网络既给出牌评分，也决定抽样时怎么猜暗牌（误差比 v8 低 8%）。这就是 `@sj_best`。只用评分 −0.003 ± 0.035，只用猜牌 +0.025 ± 0.034 |
 | 升级：网络 + v6 搜索 | 对 `current` −0.02 ± 0.06 级（w = 0.5） | |
 | 升级：用搜索决定埋底 | 模拟估计每次坐庄多 0.16 级，实际对局只有 +0.021 ± 0.016 级（800 副） | 没有采用。**模拟里的提升不等于对局里的提升** |
 | 升级甩牌 | 旧版副牌甩牌 354 次，失败 186 次；外面有更大单张时 95% 失败 | 推演看不到“暴露大牌”的代价。`shengji_ai_v8.py` 不再考虑这种甩牌 |
@@ -304,14 +315,14 @@ python -m training.selfplay --game dh --out training\data\dh_raw --minutes 60 --
 `--labels search` 不再把一副牌打到底，而是记录搜索 AI 给每个候选的**平均分**（拱猪为 `dh_ai_v2`，升级为 `shengji_ai_v8`）。噪声小得多，但网络最多只能学到搜索知道的东西，所以做法是：先用“同牌分支”预训练，再用它微调。
 
 ```powershell
-$N = "net:training/runs/dh_it0_M/best.npz"
-python -m training.selfplay --game dh --labels search --out training\data\dh_s0 --minutes 120 --seed 20 --rate 0.12 --actors auto $N "${N}?eps=0.05"
-python -m training.train --game dh --data training\data\dh_s0 --out training\runs\dh_T5s --size T5 --init training\runs\dh_T5\best.pt --adv-only --lr 1e-4 --batch 256
-python -m training.evaluate --game dh --a "blend:training/runs/dh_T5s/best.npz?w=0.5" --b current --deals 100
+python -m training.selfplay --game dh --labels search --worlds 100 --rate 1 --out training\data\dh_s0 --minutes 120 --seed 20 --actors fast "module:dh_ai_v2?worlds=60" --rollout fast --eps 0.05
+python -m training.selfplay --game sj --labels search --worlds 48 --rate 0.5 --out training\data\sj_s0 --minutes 120 --seed 21 --actors fast "module:shengji_ai_v8?iters=60" --rollout fast --eps 0.05
+python -m training.train --game dh --data training\data\dh_s0 --out training\runs\dh_s0 --size T5 --init models\dh_net.npz --adv-only --lr 1e-4 --batch 256
+python -m training.evaluate --game dh --a "blend:training/runs/dh_s0/best.npz?w=0.5" --b "@dh_best" --deals 400 --offset 300000
 ```
 
 - 必须加 `--adv-only`：这种标签没有完整的四家得分。升级再加 `--points-weight 0`，因为搜索分已经包含得分。
-- 拱猪每条标签抽 300 副牌，升级默认 48 副。靠 C 程序 [`dh_playout.c`](../dh_playout.c)、[`sj_playout.c`](../sj_playout.c) 才快得起来：有编译器时首次运行由 [`playout_kernel.py`](../playout_kernel.py) 自动编译，拱猪比 Python 快约 20 倍，结果相同。
+- 拱猪每条标签默认抽 300 副牌（100 副就够，见第 2 节），升级默认 48 副。靠 C 程序 [`dh_playout.c`](../dh_playout.c)、[`sj_playout.c`](../sj_playout.c) 才快得起来：有编译器时首次运行由 [`playout_kernel.py`](../playout_kernel.py) 自动编译，拱猪比 Python 快约 20 倍，结果相同。
 - Windows 请装 MinGW-w64，设 `$env:CC = "gcc"`，再运行 `python -c "import dh_ai_v2, sj_kernel; print(dh_ai_v2.KERNEL, sj_kernel.KERNEL)"`；显示 `None` 说明没有编译成功（Windows 上未测试过）。没有编译器时拱猪请加 `--worlds 48`。设 `NO_PLAYOUT_KERNEL=1` 可强制使用 Python。
 - 实现见 [`training/scored_search.py`](scored_search.py)。
 

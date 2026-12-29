@@ -1,4 +1,8 @@
 {
   "dh_champion": "file:ai_league/champions/dh_000_v1/module_snapshot.py",
-  "sj_current": "current?sec=0.15"
+  "sj_current": "current?sec=0.15",
+  "dh_best": "blend:models/dh_net.npz?w=0.5",
+  "dh_classic": "module:dh_ai_v2",
+  "sj_best": "blend:models/sj_net.npz?w=0.5",
+  "sj_classic": "module:shengji_ai_v8"
 }

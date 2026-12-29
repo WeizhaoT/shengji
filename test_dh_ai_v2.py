@@ -67,6 +67,24 @@ class TestDhAiV2(unittest.TestCase):
             self.assertTrue(env.prepare(env.new_room("dh", 930_000 + seed, 1 + seed % 2), [auto] * 4, check))
         self.assertGreater(n, 15)
 
+    def test_trade(self):
+        changed = 0
+        for seed in range(12):
+            room = env.new_room("dh", 940_000 + seed, 1 + seed % 2)
+            while room.phase.value == "DEALING":
+                room.deal_one_card()
+            if room.phase.value != "TRADING":
+                continue
+            picks = [v2.ai_dh_trade(room, s, 24) for s in range(4)]
+            a, b = room.seats[1], room.seats[2]  # seat 0 may not depend on what the others hold
+            a.hand, b.hand = b.hand, a.hand
+            self.assertEqual(v2.ai_dh_trade(room, 0, 24), picks[0])
+            a.hand, b.hand = b.hand, a.hand
+            changed += sum(set(p) != set(v1._ai_dh_trade_v1(room, s)) for s, p in enumerate(picks))
+            for s, ids in enumerate(picks):
+                self.assertTrue(room.submit_trade(s, ids)[0])
+        self.assertGreater(changed, 10 if v2.KERNEL is not None else -1)
+
     def test_fast_labels_equal_the_real_game(self):
         """Replaying the rule's plays in the game: all are legal, and the final scores are the kernel's."""
         def follow_rule(room, viewer):  # inside a search, "who may collect all hearts" is judged for the searching seat

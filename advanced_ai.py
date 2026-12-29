@@ -169,17 +169,20 @@ def _dh_card_threat(c: Card) -> float:
     return c.rank_value * 0.8
 
 
-def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
-    """Select 3 optimal cards to pass in DoubleHearts (void creation + danger shedding)."""
+def _ai_dh_trade_v1(room: DoubleHeartsRoom, seat: int) -> List[int]:
     info = room.seats[seat]
-    if info is None or len(info.hand) < 3:
+    return trade_rule(info.hand, room.config) if info is not None else []
+
+
+def trade_rule(hand: List[Card], config: GameConfig) -> List[int]:
+    """Select 3 cards to pass in DoubleHearts (void creation + danger shedding)."""
+    if len(hand) < 3:
         return []
-    hand = info.hand
     suit_counts: Dict[str, int] = {s: 0 for s in SUITS}
     for c in hand:
         suit_counts[c.suit] += 1
 
-    num_decks = room.config.num_decks
+    num_decks = config.num_decks
     hearts = [c for c in hand if c.is_heart]
     moon_threshold = 10 if num_decks == 2 else 6
     high_hearts = sum(1 for c in hearts if c.rank_value >= 11)
@@ -1766,7 +1769,7 @@ def _ai_dh_play_v1(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_
     return [c.card_id for c in best_action]
 
 
-# DoubleHearts exposing and playing: v2 (dh_ai_v2.py) by default; DH_BOT_VERSION=v1 switches back.
+# DoubleHearts trading, exposing and playing: v2 (dh_ai_v2.py) by default; DH_BOT_VERSION=v1 switches back.
 DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v2").strip().lower()
 if DH_BOT_VERSION not in ("v1", "v2"):
     raise ValueError("DH_BOT_VERSION must be v1 or v2")
@@ -1777,6 +1780,13 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = No
         return _ai_dh_play_v1(room, seat, num_worlds or 48, max_horizon)
     import dh_ai_v2  # it imports this module, so not at the top
     return dh_ai_v2.ai_dh_play(room, seat, num_worlds)
+
+
+def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
+    if DH_BOT_VERSION == "v1":
+        return _ai_dh_trade_v1(room, seat)
+    import dh_ai_v2
+    return dh_ai_v2.ai_dh_trade(room, seat)
 
 
 def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:

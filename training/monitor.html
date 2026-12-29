@@ -125,20 +125,20 @@ function drawTasks() {
 }
 
 function drawBest(game) {
-  const { rows } = state.best[game], unit = game === "dh" ? "分/局" : "级/局", d = digits(game);
-  const num = v => (v > 0 ? "+" : "") + v.toFixed(d), pm = r => r ? `${num(r.margin)} ± ${r.se.toFixed(d)}` : "未测";
-  const top = rows[0], sure = top && top.current.margin > 2 * top.current.se, ahead = top && top.current.margin > 0;
-  let verdict = "还没有新模型和现有 AI 对打过。";
-  if (sure) verdict = `对现有 AI ${pm(top.current)} ${unit}（${top.current.deals} 副牌），明显更强；每步 ${top.ms.toFixed(0)} 毫秒。`;
-  else if (ahead) verdict = `最接近的是“${top.name}”，对现有 AI ${pm(top.current)} ${unit}（${top.current.deals} 副牌），领先还不能确定。`;
-  else if (top) verdict = `最接近的是“${top.name}”，对现有 AI ${pm(top.current)} ${unit}（${top.current.deals} 副牌），${top.current.margin < -2 * top.current.se ? "仍然落后" : "基本打平"}。`;
-  const list = rows.map(r => ({ ...r, own: false }));
-  list.splice(sure ? list.filter(r => r.current.margin > 0).length : 0, 0, { name: "现有 AI", own: true });
+  const { rows, anchor } = state.best[game], unit = game === "dh" ? "分/局" : "级/局", d = digits(game);
+  const num = v => (v > 0 ? "+" : "") + v.toFixed(d), pm = r => `${num(r.margin)} ± ${r.se.toFixed(d)}`;
+  const top = rows[0], ahead = top && top.margin > 0, sure = ahead && top.margin > 2 * top.se;
+  const best = ahead ? top.name : anchor;
+  const verdict = !top ? "还没有新模型和游戏现在的传统 AI 对打过。"
+    : ahead ? `比游戏现在的传统 AI 强 ${pm(top)} ${unit}${sure ? "" : "，领先还不能确定"}；每步 ${top.ms.toFixed(0)} 毫秒。`
+    : `没有模型超过它。最接近的是“${top.name}”：${pm(top)} ${unit}。`;
+  const list = [...rows.filter(r => r.margin > 0), { name: anchor, own: true }, ...rows.filter(r => r.margin <= 0)].slice(0, 8);
   const box = el("div", { className: "scroll" });
-  table(box, ["排名", "模型", `对现有 AI（${unit}）`, "牌数", "每步毫秒"], list.map((r, i) =>
-    [i + 1, r.name, r.own ? "基准" : pm(r.current), r.own ? "" : r.current.deals, r.own ? "" : r.ms.toFixed(0)]), [2, 3, 4]);
+  table(box, ["排名", "模型", `比传统 AI（${unit}）`, "牌数", "每步毫秒"], list.map((r, i) =>
+    [i + 1, r.name, r.own ? "基准" : pm(r) + (r.direct ? "" : " *"), r.own ? "" : r.deals, r.own ? "" : r.ms.toFixed(0)]), [2, 3, 4]);
   box.querySelector("tbody tr").className = "top";
-  $("best-" + game).replaceChildren(el("div", { className: "champion", textContent: sure ? top.name : "现有 AI" }), el("div", { className: "muted verdict", textContent: verdict }), box);
+  const note = list.some(r => !r.own && !r.direct) ? [el("p", { className: "muted", textContent: "* 没有直接对打，由共同对手推算。" })] : [];
+  $("best-" + game).replaceChildren(el("div", { className: "champion", textContent: best }), el("div", { className: "muted verdict", textContent: verdict }), box, ...note);
 }
 
 function niceStep(span, n) {
