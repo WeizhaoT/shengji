@@ -229,7 +229,7 @@ def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
     return [c.card_id for c in ranked[:3]]
 
 
-def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
+def _ai_dh_expose_v1(room: DoubleHeartsRoom, seat: int) -> List[int]:
     """Select which exposable cards (TC/JD/QS/AH) to expose for positive EV.
 
     Grounded in classic Gongzhu 卖牌 heuristics and real-match audits:
@@ -1362,7 +1362,7 @@ def _dh_i_rollout_pick(
     return best_p
 
 
-def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_horizon: int = 26) -> List[int]:
+def _ai_dh_play_v1(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_horizon: int = 26) -> List[int]:
     """Risk-aware determinized evaluation for DoubleHearts using compact int rollouts."""
     plays = _dh_distinct_legal_plays(room, seat)
     if len(plays) == 1:
@@ -1766,11 +1766,33 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_hori
     return [c.card_id for c in best_action]
 
 
-# Keep Shengji AIs coexisting (v1, v2, v5, v6); default to v6 (shengji_ai_v6).
-# Set SHENGJI_BOT_VERSION=v1, v2, or v5 to switch to earlier implementations.
-SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v6").strip().lower()
+# DoubleHearts exposing and playing: v2 (dh_ai_v2.py) by default; DH_BOT_VERSION=v1 switches back.
+DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v2").strip().lower()
+if DH_BOT_VERSION not in ("v1", "v2"):
+    raise ValueError("DH_BOT_VERSION must be v1 or v2")
+
+
+def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = None, max_horizon: int = 26) -> List[int]:
+    if DH_BOT_VERSION == "v1":
+        return _ai_dh_play_v1(room, seat, num_worlds or 48, max_horizon)
+    import dh_ai_v2  # it imports this module, so not at the top
+    return dh_ai_v2.ai_dh_play(room, seat, num_worlds)
+
+
+def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
+    if DH_BOT_VERSION == "v1":
+        return _ai_dh_expose_v1(room, seat)
+    import dh_ai_v2
+    return dh_ai_v2.ai_dh_expose(room, seat)
+
+
+# Keep Shengji AIs coexisting (v1, v2, v5, v6, v8); default to v8 (shengji_ai_v8).
+# Set SHENGJI_BOT_VERSION=v1, v2, v5, or v6 to switch to earlier implementations.
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v8").strip().lower()
 if SHENGJI_BOT_VERSION == "v2":
     import shengji_bot as _sj
+elif SHENGJI_BOT_VERSION == "v8":
+    import shengji_ai_v8 as _sj
 elif SHENGJI_BOT_VERSION == "v6":
     import shengji_ai_v6 as _sj
 elif SHENGJI_BOT_VERSION == "v5":
@@ -1778,7 +1800,7 @@ elif SHENGJI_BOT_VERSION == "v5":
 elif SHENGJI_BOT_VERSION == "v1":
     import shengji_ai as _sj
 else:
-    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, or v6")
+    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, v6, or v8")
 
 ai_sj_call = _sj.ai_sj_call
 ai_sj_bury = _sj.ai_sj_bury

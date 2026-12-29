@@ -244,8 +244,17 @@ UTILITY_SCALE = {"dh": 100.0, "sj": 1.0}
 GATES = {"dh": (0, 5, 10, 20, 40), "sj": (0, 0.02, 0.05, 0.1, 0.2)}  # points per frame / levels per hand
 
 
+# Shengji: levels credited per 100 defenders' points (plus for the defenders, minus for the dealer's team).
+# Levels are the goal. The points only separate plays that lead to equal levels, so keep this weight small: a play with a
+# real chance of a level must not lose to a play that surely takes a few points. 0.25 is also what the search AI uses.
+POINTS_WEIGHT = 0.25
+
+
 def utility(game: str, R: torch.Tensor) -> torch.Tensor:
-    u = R[..., 0] - R[..., 1:].mean(-1) if game == "dh" else R[..., 0] + 0.5 * R[..., 1]
+    if game == "dh":
+        u = R[..., 0] - R[..., 1:].mean(-1)
+    else:
+        u = R[..., 0] + 0.5 * R[..., 1] + POINTS_WEIGHT * R[..., 2] / 100
     return u / UTILITY_SCALE[game]
 
 

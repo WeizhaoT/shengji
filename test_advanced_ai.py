@@ -199,14 +199,14 @@ def test_dh_strategies_and_fairness() -> None:
         Card(101, "J", "D", 0), Card(102, "A", "D", 0), Card(103, "K", "D", 0),
         Card(104, "Q", "S", 0), Card(105, "A", "S", 0), Card(106, "2", "C", 0),
     ]
-    ex_ids = advanced_ai.ai_dh_expose(room, 0)
+    ex_ids = advanced_ai._ai_dh_expose_v1(room, 0)
     assert 101 not in ex_ids, "J/K/A alone cannot drain the diamonds: the sheep is easily captured"
     assert 104 not in ex_ids, "Should NOT expose QS while holding AS"
     long_diamonds = [Card(110 + i, r, "D", 0) for i, r in enumerate("AKJ975432")]
     side = [Card(120, "7", "C", 0), Card(121, "8", "S", 0)]
     for diamonds, expected in ((long_diamonds, True), (long_diamonds[1:], False), (long_diamonds[:6], False)):
         room.seats[0].hand = diamonds + side
-        assert (112 in advanced_ai.ai_dh_expose(room, 0)) == expected, f"JD expose with {len(diamonds)} diamonds"
+        assert (112 in advanced_ai._ai_dh_expose_v1(room, 0)) == expected, f"JD expose with {len(diamonds)} diamonds"
 
     # A void hand may not discard JD in the first round, in simulations as in the engine
     for alias in ("JD", "QS", "5H", "AH"):
@@ -506,6 +506,17 @@ async def _ws_recv_type(ws, want_type: str, timeout: float = 5.0) -> dict:
     raise AssertionError(f"Timeout waiting for {want_type}")
 
 
+async def _wait_until(condition, what: str, timeout: float = 10.0) -> None:
+    deadline = time.time() + timeout
+    while not condition():
+        assert time.time() < deadline, f"timeout: {what}"
+        await asyncio.sleep(0.02)
+
+
+async def _wait_for_phase(room, *phases) -> None:
+    await _wait_until(lambda: room.phase in phases, f"one of {phases}")
+
+
 async def _test_ws_dh_ai_suggest() -> None:
     port = _free_port()
     cfg = GameConfig(num_decks=1, deal_card_delay=0.0, last_card_auto_delay=0.0)
@@ -525,7 +536,7 @@ async def _test_ws_dh_ai_suggest() -> None:
         for s, ws in enumerate(clients):
             await ws.send(json.dumps({"type": "READY", "frameId": mgr.room.frame_id}))
             await asyncio.sleep(0.02)
-        await asyncio.sleep(0.1)
+        await _wait_for_phase(mgr.room, GamePhase.TRADING, GamePhase.EXHIBITING, GamePhase.PLAYING)
         fid = mgr.room.frame_id
         # TRADE
         if mgr.room.phase == GamePhase.TRADING:
@@ -534,7 +545,7 @@ async def _test_ws_dh_ai_suggest() -> None:
                 act = await _ws_recv_type(ws, "AI_ACTION")
                 assert act["mode"] == "TRADE" and act["frameId"] == fid and len(act["cardIds"]) == 3
                 await ws.send(json.dumps({"type": "TRADE", "cardIds": act["cardIds"], "frameId": fid}))
-            await asyncio.sleep(0.1)
+            await _wait_for_phase(mgr.room, GamePhase.EXHIBITING, GamePhase.PLAYING)
         # EXPOSE
         if mgr.room.phase == GamePhase.EXHIBITING:
             for s, ws in enumerate(clients):
@@ -542,9 +553,8 @@ async def _test_ws_dh_ai_suggest() -> None:
                 act = await _ws_recv_type(ws, "AI_ACTION")
                 assert act["mode"] == "EXPOSE" and act["frameId"] == fid
                 await ws.send(json.dumps({"type": "SHOW", "cardIds": act["cardIds"], "frameId": fid}))
-            await asyncio.sleep(2.3)
         # PLAY one trick
-        assert mgr.room.phase == GamePhase.PLAYING
+        await _wait_for_phase(mgr.room, GamePhase.PLAYING)
         for _ in range(4):
             cur = mgr.room.current_turn
             tseq = mgr.room.turn_seq
@@ -553,7 +563,7 @@ async def _test_ws_dh_ai_suggest() -> None:
             act = await _ws_recv_type(ws, "AI_ACTION")
             assert act["mode"] == "PLAY" and act["frameId"] == fid and act["turnSeq"] == tseq and len(act["cardIds"]) >= 1
             await ws.send(json.dumps({"type": "PLAY", "cardIds": act["cardIds"], "frameId": fid, "turnSeq": tseq}))
-            await asyncio.sleep(0.05)
+            await _wait_until(lambda: mgr.room.turn_seq != tseq or not mgr.room.seats[cur].hand, "the play is accepted")
         for ws in clients:
             await ws.close()
         print("[PASS] _test_ws_dh_ai_suggest (TRADE/EXPOSE/PLAY via WS AI_SUGGEST -> AI_ACTION)")
@@ -581,10 +591,9 @@ async def _test_ws_sj_ai_suggest() -> None:
         for s, ws in enumerate(clients):
             await ws.send(json.dumps({"type": "READY", "frameId": mgr.room.frame_id}))
             await asyncio.sleep(0.02)
-        await asyncio.sleep(0.15)
+        await _wait_for_phase(mgr.room, SPhase.CALLING)
         fid = mgr.room.frame_id
         # CALL via AI_SUGGEST
-        assert mgr.room.phase == SPhase.CALLING
         for s, ws in enumerate(clients):
             await ws.send(json.dumps({"type": "AI_SUGGEST", "mode": "CALL", "frameId": fid}))
             act = await _ws_recv_type(ws, "AI_ACTION")
@@ -610,8 +619,7 @@ async def _test_ws_sj_ai_suggest() -> None:
         act = await _ws_recv_type(clients[d], "AI_ACTION")
         assert act["mode"] == "BURY" and len(act["cardIds"]) == mgr.room.config.kitty_size
         await clients[d].send(json.dumps({"type": "BURY", "cardIds": act["cardIds"], "frameId": fid}))
-        await asyncio.sleep(0.08)
-        assert mgr.room.phase == SPhase.PLAYING
+        await _wait_for_phase(mgr.room, SPhase.PLAYING)
         # PLAY one trick
         for _ in range(4):
             cur = mgr.room.current_turn
@@ -621,7 +629,7 @@ async def _test_ws_sj_ai_suggest() -> None:
             act = await _ws_recv_type(ws, "AI_ACTION")
             assert act["mode"] == "PLAY" and act["frameId"] == fid and act["turnSeq"] == tseq and len(act["cardIds"]) >= 1
             await ws.send(json.dumps({"type": "PLAY", "cardIds": act["cardIds"], "frameId": fid, "turnSeq": tseq}))
-            await asyncio.sleep(0.05)
+            await _wait_until(lambda: mgr.room.turn_seq != tseq or not mgr.room.seats[cur].hand, "the play is accepted")
         for ws in clients:
             await ws.close()
         print("[PASS] _test_ws_sj_ai_suggest (CALL/BURY/PLAY via WS AI_SUGGEST -> AI_ACTION)")

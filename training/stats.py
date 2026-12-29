@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from statistics import NormalDist
-from typing import Dict, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -51,14 +51,20 @@ def elo(p: float) -> float:
     return 400 * math.log10(p / (1 - p))
 
 
-def summarize(margins: Sequence[float], alpha: float) -> Dict[str, float]:
-    """`margins`: A minus B, one number per deal (already averaged over that deal's seatings)."""
+def summarize(margins: Sequence[float], alpha: float, tie_break: Optional[Sequence[float]] = None) -> Dict[str, float]:
+    """`margins`: A minus B, one number per deal (already averaged over that deal's seatings).
+
+    `tie_break` decides only who won a deal whose margin is exactly 0 (sj: card points when the levels are equal).
+    """
     x = np.asarray(margins, float)
     if len(x) < 20:
         raise ValueError("at least 20 deals are needed")
     m, se, lo, hi = mean_ci(x, alpha)
     blo, bhi = bootstrap_ci(x, alpha)
-    wins = np.where(x > 0, 1.0, np.where(x < 0, 0.0, 0.5))
+    order = np.sign(x)
+    if tie_break is not None:
+        order = np.where(order == 0, np.sign(np.asarray(tie_break, float)), order)
+    wins = (order + 1) / 2
     p, pse, plo, phi = mean_ci(wins, alpha)
     return {
         "deals": len(x), "margin": m, "se": se, "ci": [lo, hi], "bootstrap_ci": [blo, bhi], "sd_per_deal": float(x.std(ddof=1)),

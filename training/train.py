@@ -16,6 +16,7 @@ import numpy as np
 import torch
 
 import vector_encoder as ve
+from . import model
 from .model import PERMS, SIZES, T_SIZES, fit_scaling, losses, make_net, permute_suits
 from .runtime import blank_unused
 
@@ -61,6 +62,17 @@ def batch(d: Dict[str, torch.Tensor], idx: torch.Tensor) -> Dict[str, torch.Tens
             for k, v in out.items()}
 
 
+def batch_order(length: torch.Tensor, size: int, window: int = 16) -> torch.Tensor:
+    """Random batches of similar history length: sort inside random windows, then shuffle the batches.
+
+    Histories are padded to the longest of the batch, so this removes about a third of the tokens.
+    """
+    perm = torch.randperm(len(length), device=length.device)
+    perm = torch.cat([w[length[w].argsort()] for w in perm.split(size * window)])
+    full = perm[:len(perm) // size * size].view(-1, size)
+    return full[torch.randperm(len(full), device=length.device)].flatten()
+
+
 def evaluate(net, d, size, autocast) -> Dict[str, float]:
     net.eval()
     total: Dict[str, float] = {}
@@ -91,10 +103,16 @@ def main() -> None:
     p.add_argument("--ema", type=float, default=0.999)
     p.add_argument("--patience", type=int, default=4, help="stop after this many epochs without a better validation loss")
     p.add_argument("--gpu-gb", type=float, default=16, help="data kept on the GPU at a time; larger sets rotate")
+    p.add_argument("--points-weight", type=float, default=0.25,
+                   help="sj: levels credited per 100 defenders' points in the training target; levels are the goal, so keep it small")
+    p.add_argument("--adv-only", action="store_true", help="labels are averaged search scores: train only advantages and belief")
     p.add_argument("--max-minutes", type=float, default=0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     a = p.parse_args()
+    model.POINTS_WEIGHT = a.points_weight
+    if a.adv_only:
+        LOSS_WEIGHTS.update(value=0.0, quant=0.0)
     a.lr = a.lr or (3e-4 if a.size in T_SIZES else 1e-3)
 
     torch.manual_seed(a.seed)
@@ -105,9 +123,12 @@ def main() -> None:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     amp = a.device.startswith("cuda")
+    # Cards without native bfloat16 (T4, RTX 20) only emulate it, slowly: use float16 with loss scaling there.
+    half = torch.bfloat16 if not amp or torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=half == torch.float16)
 
     def autocast():
-        return torch.autocast("cuda", dtype=torch.bfloat16) if amp else contextlib.nullcontext()
+        return torch.autocast("cuda", dtype=half) if amp else contextlib.nullcontext()
 
     first = load(paths[:1], a.game)
     row_bytes = sum(v.nbytes for v in first.values()) / len(first["X"]) * 1.2
@@ -164,7 +185,7 @@ def main() -> None:
         if step == 0:
             ema.load_state_dict(net.state_dict())
         size = min(a.batch, n)
-        perm = torch.randperm(n, device=a.device)
+        perm = batch_order(train_cache["H_len"], size)
         for i in range(0, n - size + 1, size):
             frac = (chunk + i / n) / total_chunks
             if a.max_minutes:
@@ -181,9 +202,11 @@ def main() -> None:
             if not torch.isfinite(loss):
                 raise SystemExit(f"loss is not finite at step {step}: {part}")
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-            opt.step()
+            scaler.step(opt)
+            scaler.update()
             step, seen = step + 1, seen + size
             keep = min(a.ema, (1 + step) / (10 + step))
             with torch.no_grad():

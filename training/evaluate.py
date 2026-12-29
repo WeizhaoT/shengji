@@ -121,7 +121,9 @@ def main() -> None:
         rows = list(ex.map(play_deal, jobs))
     good = [r for r in rows if "margins" in r]
     illegal = [r for r in rows if "illegal" in r]
-    res = stats.summarize([np.mean(r["margins"]) for r in good], 2 * alpha)  # two-sided 2*alpha = one-sided alpha
+    # Shengji: levels decide; card points only decide deals (and a comparison) whose levels are equal.
+    tie = [np.mean(r["points"]) for r in good] if a.game == "sj" else None
+    res = stats.summarize([np.mean(r["margins"]) for r in good], 2 * alpha, tie)  # two-sided 2*alpha = one-sided alpha
     res.update(
         game=a.game, a=a.a, b=a.b, a_files=fingerprint(a.a), b_files=fingerprint(a.b), set=a.set, first_seed=first,
         alpha_one_sided=alpha, required_margin=a.margin, void_deals=sum("void" in r for r in rows),
@@ -129,8 +131,9 @@ def main() -> None:
         seatings_per_deal=len(env.seatings(a.game)), minutes=round((time.time() - t0) / 60, 2),
     )
     if a.game == "sj":
-        pts = np.array([np.mean(r["points"]) for r in good])
+        pts, equal = np.array(tie), np.array([np.mean(r["margins"]) == 0 for r in good])
         res["points_margin"], res["points_se"] = float(pts.mean()), float(pts.std(ddof=1) / math.sqrt(len(pts)))
+        res["equal_level_deals"], res["points_margin_when_equal"] = float(equal.mean()), float(pts[equal].mean()) if equal.any() else 0.0
         for name, side in (("as_dealer", True), ("as_defender", False)):
             v = [m for r in good for m, d in zip(r["margins"], r["dealer"]) if d == side]
             res[name] = float(np.mean(v)) if v else None
@@ -148,6 +151,7 @@ def main() -> None:
     print(f"  deals won     {100 * res['deal_win_rate']:.1f}% -> Elo {res['deal_elo']:+.0f} [{res['deal_elo_ci'][0]:+.0f}, {res['deal_elo_ci'][1]:+.0f}] per duplicate deal")
     if a.game == "sj":
         print(f"  card points   {res['points_margin']:+.2f} +- {res['points_se']:.2f}; levels as dealer {res['as_dealer']}, as defender {res['as_defender']}")
+        print(f"  equal levels  {100 * res['equal_level_deals']:.0f}% of deals; card points there {res['points_margin_when_equal']:+.2f}")
     print(f"  ms per move   A {res['ms_a']['mean']:.1f} (p95 {res['ms_a']['p95']:.1f})   B {res['ms_b']['mean']:.1f} (p95 {res['ms_b']['p95']:.1f})")
     print(f"  illegal A/B   {res['illegal_a']}/{res['illegal_b']}, void deals {res['void_deals']}, SD per deal {res['sd_per_deal']:.3f}")
     print(f"  deals needed for 80% power at a true margin of: {res['deals_needed_for_80pct_power']}")

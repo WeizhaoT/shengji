@@ -8,8 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
+import advanced_ai
+import shengji_ai
 import vector_encoder as ve
-from training import env, evaluate, selfplay, stats
+from shengji_bot import belief
+from training import env, evaluate, runtime, selfplay, stats
 from training.runtime import NetAgent, NumpyNet, blank_unused
 
 try:
@@ -19,10 +22,10 @@ except ImportError:
     torch = None
 
 
-def _shard(game, folder, frames=6, seed=1):
+def _shard(game, folder, frames=6, seed=1, phase="play", labels="rollout"):
     """A small shard, produced in this process by the real worker."""
     args = type("A", (), dict(
-        seed=seed, actors=["auto"], rollout="auto", others=None, minutes=5, frames=frames, game=game, decks=2, eps=0.1, rate=0.3,
+        seed=seed, actors=["auto"], rollout="auto", others=None, minutes=5, frames=frames, game=game, phase=phase, labels=labels, worlds=8, decks=2, eps=0.1, rate=0.3,
         actions=5, shard=10 ** 6, out=str(folder)))()
     selfplay._worker(0, args)
     return sorted(Path(folder).glob("*.npz"))
@@ -175,6 +178,43 @@ class TestNetwork(unittest.TestCase):
             r = evaluate.play_deal((game, env.SEED_DEV + 1, 2, f"net:{self.path[game]}?risk=0.5", "auto"))
             self.assertNotIn("illegal", r)
 
+    def test_belief_guides_the_sampled_hands(self):
+        room, auto = env.new_room("sj", 8), env.make_agent("auto")
+        self.assertTrue(env.prepare(room, [auto] * 4))
+        for _ in range(21):
+            env.submit(room, room.current_turn, auto.play(room, room.current_turn))
+        seat, meta = room.current_turn, shengji_ai._card_meta_table(room.trump_suit, room.trump_rank)
+        view = advanced_ai.clone_sj_view_for_ai(room, seat)
+        next_seat, rng = (seat + 1) % 4, random.Random(0)
+        for alias in ("9C", "9H"):
+            logits = np.zeros((ve.N_CARDS, 10))
+            logits[ve.CARD_ROW[alias], [0, runtime.PAIR_CLASS[0, 0]]] = 9.0  # all unseen copies are with the next seat
+            ctx = belief._build_belief_context(view, seat, meta)
+            runtime.apply_belief(ctx, seat, logits)
+            found = []
+            for _ in range(40):
+                hands, _ = belief._allocate(ctx, rng)
+                self.assertEqual([len(h) for h in hands], [len(s.hand) for s in room.seats])
+                found.append([sum(c[4] == alias for c in h) for h in hands])
+            others = [s for s in range(4) if s not in (seat, next_seat)]
+            self.assertGreater(sum(f[next_seat] for f in found), 5 * sum(f[s] for f in found for s in others))
+
+    def test_blend_sees_no_hidden_card(self):
+        for game, budget in (("dh", "worlds=8"), ("sj", "iters=16")):
+            room, auto = env.new_room(game, 33), env.make_agent("auto")
+            self.assertTrue(env.prepare(room, [auto] * 4))
+            blend, swapped = env.make_agent(f"blend:{self.path[game]}?{budget}"), 0
+            for _ in range(24):
+                s = room.current_turn
+                ids, a, b = blend.play(room, s), room.seats[(s + 1) % 4], room.seats[(s + 2) % 4]
+                if a.hand and len(a.hand) == len(b.hand) and not (a.exposed_cards or b.exposed_cards if game == "dh" else False):
+                    a.hand, b.hand = b.hand, a.hand
+                    self.assertEqual(blend.play(room, s), ids)
+                    a.hand, b.hand = b.hand, a.hand
+                    swapped += 1
+                env.submit(room, s, auto.play(room, s))
+            self.assertGreater(swapped, 5)
+
     def test_net_agent_sees_no_hidden_card(self):
         room, agents = env.new_room("dh", 31), [env.make_agent("auto")] * 4
         env.prepare(room, agents)
@@ -218,6 +258,98 @@ class TestNetwork(unittest.TestCase):
                 opt.step()
             self.assertLess(part["adv"].item(), 0.5 * part["adv_null"].item())
             self.assertLess(part["belief"].item(), start["belief"].item())
+
+
+class TestSetup(unittest.TestCase):
+    """Exposures (dh) and trump calls (sj)."""
+
+    def test_options_are_exactly_the_legal_ones(self):
+        for game in env.GAMES:
+            seen, auto = 0, [env.make_agent("auto")] * 4
+
+            def check(room, seat, ids):
+                nonlocal seen
+                options = env.setup_options(room, seat)
+                names = [tuple(sorted(c.alias for c in p)) for p in options]
+                self.assertEqual(names[0], ())
+                self.assertEqual(len(set(names)), len(names))
+                hand = {c.card_id: c.alias for c in room.seats[seat].hand}
+                self.assertIn(tuple(sorted(hand[i] for i in ids)), names)
+                legal = ve.encode_actions(room, seat, names)[1]
+                self.assertTrue(legal[1:].all())
+                if game == "sj":  # nothing legal is missing
+                    faces = sorted(set(hand.values()))
+                    every = [(a,) for a in faces] + [(a, a) for a in faces]
+                    self.assertEqual(int(ve.encode_actions(room, seat, every)[1].sum()), len(names) - 1)
+                seen += len(names) > 1
+                return ids
+
+            for seed in range(8):
+                env.prepare(env.new_room(game, seed), auto, check)
+            self.assertGreater(seen, 8)
+
+    def test_labels_and_agent(self):
+        for game in env.GAMES:
+            with tempfile.TemporaryDirectory() as d:
+                files = _shard(game, d, phase="setup", frames=4)
+                with np.load(files[0]) as f:
+                    self.assertEqual(int(f["K"].sum()), len(f["A"]))
+                    self.assertEqual(len(f["A"]), len(f["R"]))
+                    # The first option is the rule's own: its result is that of the undisturbed frame.
+                    first = {int(s): r for s, r in zip(f["seed"][::-1], f["R"][np.r_[0, np.cumsum(f["K"])[:-1]]][::-1])}
+                    self.assertTrue(np.isfinite(f["R"]).all() and first)
+                if torch is None:
+                    continue
+                torch.manual_seed(0)
+                net = model.CardNet(game, "S", 0.0)
+                raw = train.load(files, game)
+                model.fit_scaling(net, train.batch(train.to_device(raw, np.arange(len(raw["X"])), "cpu"), torch.arange(len(raw["X"]))))
+                net.export(str(Path(d) / "s.npz"))
+                always, never = (env.make_agent(f"setup:{Path(d) / 's.npz'}?gate={g}&play=auto") for g in ("-1e9", "1e9"))
+                changed = 0
+                for seed in range(6):
+                    logs = []
+                    for agent in (env.make_agent("auto"), never, always):
+                        room = env.new_room(game, seed)
+                        env.prepare(room, [agent] * 4)  # raises on an illegal exposure or call
+                        logs.append([(e["type"], e["seat"], tuple(e["aliases"])) for e in room.public_log])
+                    self.assertEqual(logs[0], logs[1])
+                    changed += logs[0] != logs[2]
+                self.assertGreater(changed, 0)
+
+
+class TestScoredSearch(unittest.TestCase):
+    def test_recording_does_not_change_the_search(self):
+        from training.scored_search import ScoredSearch
+        for game in env.GAMES:
+            search, plain, auto, n = ScoredSearch(game), env.make_agent(
+                {"dh": "module:dh_ai_v2?worlds=8", "sj": "module:shengji_ai_v8?iters=16"}[game]), env.make_agent("auto"), 0
+            room = env.new_room(game, 5)
+            self.assertTrue(env.prepare(room, [auto] * 4))
+            while room.phase.value == "PLAYING":
+                s = room.current_turn
+                ids, found = search(room, s, worlds=8, iters=16)
+                self.assertEqual(sorted(ids), sorted(plain.play(room, s)))
+                if found and game == "dh":
+                    self.assertEqual(sorted(c.card_id for c in max(found, key=lambda x: x[1])[0]), sorted(ids))
+                n += len(found) > 1
+                env.submit(room, s, auto.play(room, s))
+            self.assertGreater(n, 5)
+
+    def test_search_labels(self):
+        for game in env.GAMES:
+            with tempfile.TemporaryDirectory() as d, np.load(_shard(game, d, frames=1, labels="search")[0]) as f:
+                self.assertGreater(len(f["K"]), 3)
+                self.assertTrue(np.isfinite(f["R"]).all() and f["R"][:, 0].any() and not f["R"][:, 1:].any())
+
+
+class TestTieBreak(unittest.TestCase):
+    def test_points_decide_only_equal_levels(self):
+        levels, points = [1.0] * 10 + [0.0] * 10 + [-1.0] * 10, [-50.0] * 10 + [5.0] * 10 + [50.0] * 10
+        plain, tied = stats.summarize(levels, 0.1), stats.summarize(levels, 0.1, points)
+        self.assertEqual(plain["margin"], tied["margin"])
+        self.assertAlmostEqual(plain["deal_win_rate"], 0.5)
+        self.assertAlmostEqual(tied["deal_win_rate"], 2 / 3)
 
 
 if __name__ == "__main__":

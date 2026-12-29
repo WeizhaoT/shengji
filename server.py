@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import ipaddress
 import json
 import os
@@ -198,10 +199,46 @@ class BaseConnectionManager:
         self._cancel_other_task(self._auto_play_task)
         self._auto_play_task = None
 
-    def _compute_auto_play_ids(self, seat: int) -> List[int]:
+    def _snapshot_search(self, seat: int, mode: str = "PLAY") -> Callable[[], List[int]]:
+        """The AI's search (PLAY, or EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
         if self.game_type == "shengji":
-            return self._compute_ai_suggestion(seat, "PLAY")
-        return ai_dh_play(self.room, seat)
+            view = clone_sj_view_for_ai(self.room, seat)
+            return lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET)
+        view = copy.deepcopy(self.room)
+        return lambda: (ai_dh_play if mode == "PLAY" else ai_dh_expose)(view, seat)
+
+    async def _ai_search_suggest_task(
+        self,
+        conn_id: str,
+        seat: int,
+        req_fid: int,
+        req_tseq: int,
+        search: Callable[[], List[int]],
+        mode: str = "PLAY",
+    ) -> None:
+        ids = await asyncio.to_thread(search)
+        async with self._get_lock():
+            if conn_id not in self.sockets:
+                return
+            if self.room.frame_id != req_fid or self.room.turn_seq != req_tseq:
+                return
+            info = self.room.seats[seat]
+            if info is None or info.player_id != conn_id:
+                return
+            phase = self.room.phase.value
+            if not (phase == "PLAYING" and self.room.current_turn == seat if mode == "PLAY"
+                    else phase == "EXHIBITING" and not info.has_shown):
+                return
+            await self._send_json(
+                conn_id,
+                {
+                    "type": "AI_ACTION",
+                    "mode": mode,
+                    "cardIds": ids,
+                    "frameId": req_fid,
+                    "turnSeq": req_tseq,
+                },
+            )
 
     def _compute_ai_suggestion(self, seat: int, mode: str) -> List[int]:
         if self.game_type == "shengji":
@@ -210,15 +247,9 @@ class BaseConnectionManager:
                 return ai_sj_call(view, seat)
             if mode == "BURY":
                 return ai_sj_bury(view, seat)
-            if mode == "PLAY":
-                return ai_sj_play(view, seat, SJ_PLAY_BUDGET)
             return []
         if mode == "TRADE":
             return ai_dh_trade(self.room, seat)
-        if mode == "EXPOSE":
-            return ai_dh_expose(self.room, seat)
-        if mode == "PLAY":
-            return ai_dh_play(self.room, seat)
         return []
 
     def _on_turn_ready(self) -> None:
@@ -334,7 +365,6 @@ class BaseConnectionManager:
             await asyncio.sleep(delay)
         except asyncio.CancelledError:
             return
-        sj_view = None
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
             if (
@@ -347,14 +377,8 @@ class BaseConnectionManager:
             info = self.room.seats[seat]
             if info is None or not (info.auto_play or info.auto_play_once):
                 return
-            if self.game_type == "shengji":
-                sj_view = clone_sj_view_for_ai(self.room, seat)
-            else:
-                ids = self._compute_auto_play_ids(seat)
-                if ids:
-                    await self._execute_auto_play_locked(seat, turn_seq, ids, reason)
-                return
-        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, SJ_PLAY_BUDGET)
+            search = self._snapshot_search(seat)
+        ids = await asyncio.to_thread(search)
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
             if (
@@ -375,7 +399,6 @@ class BaseConnectionManager:
             await asyncio.sleep(timeout)
         except asyncio.CancelledError:
             return
-        sj_view = None
         reason = ""
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
@@ -394,14 +417,8 @@ class BaseConnectionManager:
             if info.timeout_streak >= 2:
                 info.auto_play = True
                 reason = "2 consecutive timeouts -> 托管 enabled, auto-play"
-            if self.game_type == "shengji":
-                sj_view = clone_sj_view_for_ai(self.room, seat)
-            else:
-                ids = self._compute_auto_play_ids(seat)
-                if ids:
-                    await self._execute_auto_play_locked(seat, turn_seq, ids, reason)
-                return
-        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, SJ_PLAY_BUDGET)
+            search = self._snapshot_search(seat)
+        ids = await asyncio.to_thread(search)
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
             if (
@@ -727,6 +744,13 @@ class ConnectionManager(BaseConnectionManager):
                 if frame_id is not None and frame_id != self.room.frame_id:
                     return
                 if mode == "PLAY" and turn_seq is not None and turn_seq != self.room.turn_seq:
+                    return
+                if mode in ("PLAY", "EXPOSE"):
+                    if mode == "PLAY" and (self.room.phase != GamePhase.PLAYING or self.room.current_turn != seat):
+                        return
+                    search = self._snapshot_search(seat, mode)
+                    asyncio.create_task(self._ai_search_suggest_task(
+                        conn_id, seat, self.room.frame_id, self.room.turn_seq, search, mode))
                     return
                 ids = self._compute_ai_suggestion(seat, mode)
                 await self._send_json(
@@ -1196,8 +1220,8 @@ class ShengjiConnectionManager(BaseConnectionManager):
                         return
                     req_fid = self.room.frame_id
                     req_tseq = self.room.turn_seq
-                    sj_view = clone_sj_view_for_ai(self.room, seat)
-                    asyncio.create_task(self._sj_ai_play_suggest_task(conn_id, seat, req_fid, req_tseq, sj_view))
+                    search = self._snapshot_search(seat)
+                    asyncio.create_task(self._ai_search_suggest_task(conn_id, seat, req_fid, req_tseq, search))
                     return
                 if mode == "CALL":
                     req_fid = self.room.frame_id
@@ -1412,7 +1436,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 return
             if self.room.phase not in (SPhase.DEALING, SPhase.CALLING):
                 return
-            if SHENGJI_BOT_VERSION in ("v2", "v5", "v6"):
+            if SHENGJI_BOT_VERSION in ("v2", "v5", "v6", "v8"):
                 card_ids = self._compute_ai_suggestion(seat, "CALL")
             if not card_ids and self.room.phase != SPhase.CALLING:
                 return
@@ -1426,35 +1450,6 @@ class ShengjiConnectionManager(BaseConnectionManager):
                     "cardIds": card_ids,
                     "frameId": req_fid,
                     "turnSeq": self.room.turn_seq,
-                },
-            )
-
-    async def _sj_ai_play_suggest_task(
-        self,
-        conn_id: str,
-        seat: int,
-        req_fid: int,
-        req_tseq: int,
-        sj_view: ShengjiRoom,
-    ) -> None:
-        ids = await asyncio.to_thread(ai_sj_play, sj_view, seat, SJ_PLAY_BUDGET)
-        async with self._get_lock():
-            if conn_id not in self.sockets:
-                return
-            if self.room.frame_id != req_fid or self.room.turn_seq != req_tseq:
-                return
-            info = self.room.seats[seat]
-            if (self.room.phase != SPhase.PLAYING or self.room.current_turn != seat
-                    or info is None or info.player_id != conn_id):
-                return
-            await self._send_json(
-                conn_id,
-                {
-                    "type": "AI_ACTION",
-                    "mode": "PLAY",
-                    "cardIds": ids,
-                    "frameId": req_fid,
-                    "turnSeq": req_tseq,
                 },
             )
 

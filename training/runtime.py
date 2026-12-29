@@ -1,8 +1,10 @@
 """Run an exported network with numpy only (no torch), as the game server would."""
 from __future__ import annotations
 
+import itertools
 import json
 import random
+import time
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -92,6 +94,18 @@ class NumpyNet:
         }
 
 
+class Ensemble:
+    """The mean output of several networks for the same game (paths separated by commas)."""
+
+    def __init__(self, paths: str):
+        self.nets = [NumpyNet(p) for p in paths.split(",")]
+        self.config = self.nets[0].config
+
+    def forward(self, v, A, key: Optional[int] = None) -> Dict[str, np.ndarray]:
+        outs = [n.forward(v, A, key) for n in self.nets]
+        return {k: sum(o[k].reshape(outs[0][k].shape) for o in outs) / len(outs) for k in outs[0]}
+
+
 class NetAgent(env.Agent):
     """Plays the candidate with the best predicted advantage; other phases use the current AI.
 
@@ -101,14 +115,14 @@ class NetAgent(env.Agent):
     """
 
     def __init__(self, path: str, risk: float = 1.0, eps: float = 0.0, base: Optional[env.Agent] = None, gate: float = 0.0):
-        self.net, self.risk, self.eps, self.rng = NumpyNet(path), risk, eps, random.Random(0)
+        self.net, self.risk, self.eps, self.rng = Ensemble(path), risk, eps, random.Random(0)
         self.base, self.gate = base, gate / (100.0 if self.net.config["game"] == "dh" else 1.0)
 
     def scores(self, room, seat: int, cands: List[List]) -> np.ndarray:
         v = ve.encode_state(room, seat)
         blank_unused(v, self.net.config["game"])
         A, legal = ve.encode_actions(room, seat, [[c.alias for c in p] for p in cands])
-        out = self.net.forward(v, A, key=seat)
+        out = self.out = self.net.forward(v, A, key=seat)
         q = out["adv"]
         if self.risk < 1:
             n = max(1, int(round(self.risk * out["quantiles"].shape[1])))
@@ -135,3 +149,98 @@ class NetAgent(env.Agent):
             if own is not None and q[best] - q[start] <= self.gate:
                 return own
         return [c.card_id for c in cands[best]]
+
+
+PAIR_CLASS = {pair: k for k, pair in enumerate(itertools.combinations_with_replacement(range(4), 2))}  # as PAIRS in model.py
+
+
+def apply_belief(ctx: dict, seat: int, logits: np.ndarray) -> None:
+    """Shengji: sample hidden hands by the network's opinion instead of the hand-made weights in shengji_bot/belief.py.
+
+    The network was trained to correct what hand sizes and known voids already say, which is what the sampler does by itself,
+    so its output only replaces the soft weights. Hard facts stay as they are.
+    """
+    capacity, slack, groups = ctx["allocation"]
+    if any(place == 5 for _, options, _ in groups for places, _, _ in options for place in places):  # cards out of play
+        return
+    relative = {4: 3, **{(seat + 1 + k) % 4: k for k in range(3)}}  # 0-2 next, opposite, previous seat; 3 kitty
+    new = []
+    for alias, options, _ in groups:
+        known = [relative[s] for s in ctx["others"] for a in ctx["fixed"].get(s, ()) if a == alias]
+        w = []
+        for places, _, _ in options:
+            to = sorted([relative[p] for p in places] + known)
+            w.append(logits[ve.CARD_ROW[alias], to[0] if len(to) == 1 else PAIR_CLASS[tuple(to)]])
+        w = np.exp(np.maximum(np.array(w) - max(w), -12.0))
+        # two copies in different hands can be dealt in two ways
+        new.append((alias, [(places, float(x) * (2.0 if len(set(places)) == 2 else 1.0), extra)
+                            for (places, _, extra), x in zip(options, w)], 0.0))
+    ctx["allocation"], ctx["dealer_void_plans"] = (capacity, slack, new), []
+
+
+class BlendAgent(NetAgent):
+    """Runs the game AI's search and ranks its candidates by w * advantage + (1 - w) * search score.
+
+    Both are centred over the candidates and in the same unit (points per frame, levels per hand).
+    In Shengji the network also says which hidden hands are likely (belief=0 turns that off).
+    """
+
+    def __init__(self, path: str, w: float = 0.5, worlds: Optional[int] = None, sec: float = 0.15, iters: Optional[int] = None,
+                 belief: bool = True):
+        from .scored_search import ScoredSearch
+        super().__init__(path)
+        game = self.net.config["game"]
+        self.search, self.w, self.budget = ScoredSearch(game), w, dict(worlds=worlds, sec=sec, iters=iters)
+        self.unit, self.belief = 100.0 if game == "dh" else 1.0, belief and game == "sj"
+
+    def play(self, room, seat):
+        budget, known = dict(self.budget), {}
+        if self.belief:
+            start, cands = time.perf_counter(), env.candidates(room, seat)
+            if len(cands) > 1:
+                q = self.scores(room, seat, cands)
+                known = {tuple(sorted(c.alias for c in p)): x for p, x in zip(cands, q)}
+                logits = self.out["belief"].reshape(ve.N_CARDS, 10)
+                budget.update(sec=budget["sec"] - (time.perf_counter() - start), belief=lambda ctx: apply_belief(ctx, seat, logits))
+        ids, found = self.search(room, seat, **budget)
+        if len(found) < 2:
+            return ids
+        s, names = np.array([v for _, v in found]), [tuple(sorted(c.alias for c in p)) for p, _ in found]
+        q = np.array([known[n] for n in names]) if all(n in known for n in names) else self.scores(room, seat, [p for p, _ in found])
+        if not np.isfinite(q).all():
+            return ids
+        q = self.unit * q
+        best = int(np.argmax(self.w * (q - q.mean()) + (1 - self.w) * (s - s.mean())))
+        return [c.card_id for c in found[best][0]]
+
+
+class SetupAgent(env.Agent):
+    """Exposes (dh) or calls trump (sj) with a network; `player` does everything else.
+
+    The network was trained to improve the rule in `env.Agent`, so it replaces the rule's choice only when it
+    prefers another one by more than `gate` (points per frame in dh, levels per hand in sj).
+    """
+
+    def __init__(self, path: str, player: env.Agent, gate: float = 0.0):
+        self.net, self.player = NumpyNet(path), player
+        self.gate = gate / (100.0 if self.net.config["game"] == "dh" else 1.0)
+
+    def trade(self, room, seat): return self.player.trade(room, seat)
+    def bury(self, room, seat): return self.player.bury(room, seat)
+    def play(self, room, seat): return self.player.play(room, seat)
+    def expose(self, room, seat): return self._choose(room, seat, super().expose(room, seat))
+    def call(self, room, seat): return self._choose(room, seat, super().call(room, seat))
+
+    def _choose(self, room, seat, own):
+        options = env.setup_options(room, seat)
+        if len(options) < 2:
+            return own
+        alias = {c.card_id: c.alias for c in room.seats[seat].hand}
+        names = [sorted(c.alias for c in p) for p in options]
+        v = ve.encode_state(room, seat)
+        blank_unused(v, self.net.config["game"])
+        q = self.net.forward(v, ve.encode_actions(room, seat, names)[0])["adv"]
+        best = int(np.argmax(q))
+        if q[best] - q[names.index(sorted(alias[i] for i in own))] <= self.gate:
+            return own
+        return [c.card_id for c in options[best]]

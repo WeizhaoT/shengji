@@ -3,12 +3,20 @@
 Run everything from the `web/` folder: `python -m training.<module>`.
 
 An agent spec is `name[:argument][?key=value&key=value]`:
-  auto                          rule-based policy (auto_play.py); trade/expose/call/bury from the current AI
-  current[?worlds=48]           DoubleHearts AI in the repository (advanced_ai.py)
-  current[?sec=0.15|iters=N]    Shengji AI in the repository (shengji_ai_v6.py)
+  auto                          rule-based policy (auto_play.py); trade/expose/call/bury as in `current`
+  fast                          the rule that finishes the deals inside the game AIs' search (dh_ai_v2, shengji_ai_v8). Very quick,
+                                but it knows a little about hidden cards: use it for `--rollout` and data, never as an opponent
+  current[?worlds=48]           DoubleHearts AI version 1 (advanced_ai.py). `current` is the game's AI when training began;
+  current[?sec=0.15|iters=N]    Shengji AI v6. It stays fixed, so that all results can be compared with each other
+  module:dh_ai_v2[?worlds=300]  DoubleHearts AI version 2, the game's AI now
   module:NAME[?sec=..]          any other module with the same functions, e.g. module:shengji_ai_v7
   file:PATH[?worlds=48]         a DoubleHearts module by path, e.g. the frozen champion
-  net:PATH.npz[?base=auto&gate=10&risk=0.25&eps=0.05]   learned network (numpy, see runtime.py)
+  net:PATH.npz[?base=auto&gate=10&risk=0.25&eps=0.05]   learned network (numpy, see runtime.py);
+                                several paths separated by commas: their mean
+  blend:PATH.npz[?w=0.5&worlds=300&sec=0.15]   mean of the network's advantage (weight w) and the search score of dh_ai_v2 / shengji_ai_v8
+                                sj: the network also guesses the hidden hands that the search samples (belief=0: off)
+  setup:PATH.npz[?play=SPEC&gate=5]   exposes (dh) or calls (sj) with a network trained on `selfplay --phase setup`;
+                                everything else is done by `play` (default current; put it last, it may hold its own options)
   @NAME                         the spec saved under NAME in agents.json; use it where a spec is nested (base=@NAME)
 """
 from __future__ import annotations
@@ -23,6 +31,7 @@ import os
 import random
 import sys
 import time
+import types
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -34,12 +43,14 @@ if str(WEB) not in sys.path:
     sys.path.insert(0, str(WEB))
 
 import advanced_ai  # noqa: E402
+import dh_ai_v2  # noqa: E402
+import shengji_ai_v8  # noqa: E402
 import auto_play  # noqa: E402
 import shengji_ai_v6  # noqa: E402
 from game_engine import DoubleHeartsRoom, GameConfig, GamePhase  # noqa: E402
 from shengji_bot.moves import endgame_moves  # noqa: E402
 from shengji_ai import _card_meta_table, _to_fcard  # noqa: E402
-from shengji_engine import ShengjiConfig, ShengjiRoom, SPhase, team_of  # noqa: E402
+from shengji_engine import ShengjiConfig, ShengjiRoom, SPhase, call_strength, team_of  # noqa: E402
 
 GAMES = ("dh", "sj")
 
@@ -73,7 +84,7 @@ class Agent:
     """Every method returns card ids. Methods read only what `seat` may know."""
 
     def trade(self, room, seat): return advanced_ai.ai_dh_trade(room, seat)
-    def expose(self, room, seat): return advanced_ai.ai_dh_expose(room, seat)
+    def expose(self, room, seat): return advanced_ai._ai_dh_expose_v1(room, seat)
     def call(self, room, seat): return shengji_ai_v6.ai_sj_call(shengji_ai_v6.clone_sj_view_for_ai(room, seat), seat)
     def bury(self, room, seat): return shengji_ai_v6.ai_sj_bury(shengji_ai_v6.clone_sj_view_for_ai(room, seat), seat)
     def play(self, room, seat): raise NotImplementedError
@@ -86,18 +97,26 @@ class AutoAgent(Agent):
         return auto_play.choose_double_hearts_play(room, seat)
 
 
-class ModuleAgent(Agent):
-    def __init__(self, dh=None, sj=None, worlds=48, sec=0.15, iters=None):
-        self.dh, self.sj, self.worlds, self.sec, self.iters = dh, sj, worlds, sec, iters
+class FastAgent(Agent):
+    def expose(self, room, seat): return dh_ai_v2.ai_dh_expose(room, seat, 30)
 
-    def trade(self, room, seat): return self.dh.ai_dh_trade(room, seat)
-    def expose(self, room, seat): return self.dh.ai_dh_expose(room, seat)
+    def play(self, room, seat):
+        return (shengji_ai_v8 if isinstance(room, ShengjiRoom) else dh_ai_v2).fast_play(room, seat)
+
+
+class ModuleAgent(Agent):
+    def __init__(self, dh=None, sj=None, worlds=None, sec=0.15, iters=None):
+        self.dh, self.sj, self.sec, self.iters = dh, sj, sec, iters
+        self.worlds = {} if worlds is None else {"num_worlds": worlds}  # none: the module's own default
+
+    def trade(self, room, seat): return getattr(self.dh, "ai_dh_trade", advanced_ai.ai_dh_trade)(room, seat)
+    def expose(self, room, seat): return getattr(self.dh, "ai_dh_expose", advanced_ai._ai_dh_expose_v1)(room, seat)
     def call(self, room, seat): return self.sj.ai_sj_call(self.sj.clone_sj_view_for_ai(room, seat), seat)
     def bury(self, room, seat): return self.sj.ai_sj_bury(self.sj.clone_sj_view_for_ai(room, seat), seat)
 
     def play(self, room, seat):
         if not isinstance(room, ShengjiRoom):
-            return self.dh.ai_dh_play(room, seat, num_worlds=self.worlds)
+            return self.dh.ai_dh_play(room, seat, **self.worlds)
         view = self.sj.clone_sj_view_for_ai(room, seat)
         budget = self.sec if self.iters is None else math.inf
         return self.sj.ai_sj_play(view, seat, time_budget_s=budget, max_iters=self.iters)
@@ -113,17 +132,25 @@ def expand(spec: str) -> str:
 
 def make_agent(spec: str) -> Agent:
     spec = expand(spec)
+    if spec.startswith("setup:"):
+        from .runtime import SetupAgent
+        spec, _, play = spec.partition("play=")  # the rest of the text is the playing agent's own spec
+        head, _, query = spec.partition("?")
+        opts = dict(kv.split("=", 1) for kv in query.split("&") if kv)
+        return SetupAgent(head.partition(":")[2], make_agent(play or "current"), gate=float(opts.get("gate", 0.0)))
     head, _, query = spec.partition("?")
     opts = dict(kv.split("=", 1) for kv in query.split("&") if kv)
     name, _, arg = head.partition(":")
     common = {
-        "worlds": int(opts.get("worlds", 48)), "sec": float(opts.get("sec", 0.15)),
+        "worlds": int(opts["worlds"]) if "worlds" in opts else None, "sec": float(opts.get("sec", 0.15)),
         "iters": int(opts["iters"]) if "iters" in opts else None,
     }
     if name == "auto":
         return AutoAgent()
+    if name == "fast":
+        return FastAgent()
     if name == "current":
-        return ModuleAgent(advanced_ai, shengji_ai_v6, **common)
+        return ModuleAgent(types.SimpleNamespace(ai_dh_play=advanced_ai._ai_dh_play_v1), shengji_ai_v6, **common)
     if name == "module":
         mod = importlib.import_module(arg)
         return ModuleAgent(mod, mod, **common)
@@ -139,6 +166,9 @@ def make_agent(spec: str) -> Agent:
         from .runtime import NetAgent
         return NetAgent(arg, risk=float(opts.get("risk", 1.0)), eps=float(opts.get("eps", 0.0)),
                         base=make_agent(opts["base"]) if "base" in opts else None, gate=float(opts.get("gate", 0.0)))
+    if name == "blend":
+        from .runtime import BlendAgent
+        return BlendAgent(arg, w=float(opts.get("w", 0.5)), belief=opts.get("belief") != "0", **common)
     raise ValueError(f"unknown agent {spec!r}")
 
 
@@ -168,6 +198,28 @@ def candidates(room, seat: int) -> List[List]:
     return out
 
 
+def setup_options(room, seat: int) -> List[List]:
+    """Everything `seat` may expose (dh) or call (sj) now, as lists of card objects. The first one is always "nothing"."""
+    hand = room.seats[seat].hand
+    by_alias: Dict[str, List] = {}
+    if isinstance(room, DoubleHeartsRoom):
+        for c in hand:
+            if c.is_exposable:
+                by_alias.setdefault(c.alias, []).append(c)
+        picks = itertools.product(*(range(len(v) + 1) for v in by_alias.values()))
+        return [[c for cards, n in zip(by_alias.values(), pick) for c in cards[:n]] for pick in picks]
+    for c in hand:
+        if c.is_joker or c.rank == room.trump_rank:
+            by_alias.setdefault(c.alias, []).append(c)
+    out: List[List] = [[]]
+    for cards in by_alias.values():
+        for n in (1, 2):
+            res = call_strength([c.alias for c in cards[:n]], room.trump_rank, room.config.num_decks) if len(cards) >= n else None
+            if res and res[0] > room.call_strength and (room.call_seat != seat or res[1] == room.trump_suit):
+                out.append(cards[:n])
+    return out
+
+
 # ---------------------------------------------------------------- frame loops
 
 class IllegalPlay(RuntimeError):
@@ -182,23 +234,28 @@ def _check(seat, result):
     return result
 
 
-def prepare(room, agents: Sequence[Agent]) -> bool:
-    """Run every phase before the first trick. False means a void deal (all passed in game 1)."""
+def prepare(room, agents: Sequence[Agent], on_setup: Optional[Callable] = None, order: Sequence[int] = range(4)) -> bool:
+    """Run every phase before the first trick. False means a void deal (all passed in game 1).
+
+    Also finishes a room that is already past some of these steps. `on_setup(room, seat, ids)` runs before
+    each exposure (dh, seats in `order`) or call (sj) and returns the card ids to use instead of `ids`.
+    """
+    change = on_setup or (lambda room, seat, ids: ids)
     if isinstance(room, DoubleHeartsRoom):
         while room.phase == GamePhase.DEALING:
             room.deal_one_card()
         if room.phase == GamePhase.TRADING:
             for s, ids in enumerate([agents[s].trade(room, s) for s in range(4)]):
                 _check(s, room.submit_trade(s, ids))
-        for s in range(4):
-            if room.phase == GamePhase.EXHIBITING:
-                _check(s, room.submit_exposure(s, agents[s].expose(room, s)))
+        for s in order:
+            if room.phase == GamePhase.EXHIBITING and not room.seats[s].has_shown:
+                _check(s, room.submit_exposure(s, change(room, s, agents[s].expose(room, s))))
         if room.phase == GamePhase.OPENING_PAUSE:
             room.begin_playing()
         return True
 
     def call(s) -> bool:
-        ids = agents[s].call(room, s)
+        ids = change(room, s, agents[s].call(room, s))
         if ids or room.phase == SPhase.CALLING:
             return bool(_check(s, room.submit_call(s, ids))[2].get("redeal"))
         return False
@@ -262,9 +319,22 @@ def outcome(room) -> List[List[float]]:
     return out
 
 
-def utility(game: str, r: Sequence[float]) -> float:
-    """Training objective for one seat's result vector. Evaluation uses `score` instead."""
-    return r[0] - (r[1] + r[2] + r[3]) / 3.0 if game == "dh" else r[0] + 0.5 * r[1]
+def sj_result(room, defender_points: int) -> List[float]:
+    """`outcome` of seat 0's team for a hand that ends with these points."""
+    cfg, defending = room.config, team_of(room.dealer) == 1
+    if defender_points >= cfg.score_threshold:
+        levels, bank = (defender_points - cfg.score_threshold) // cfg.score_step, 1.0
+    else:
+        levels, bank = -3 if defender_points == 0 else -2 if defender_points < cfg.score_step else -1, -1.0
+    sign = 1.0 if defending else -1.0
+    return [sign * levels, sign * bank, sign * defender_points, 0.0]
+
+
+def utility(game: str, r: Sequence[float], points_weight: float = 0.25) -> float:
+    """Training objective for one seat's result vector. Evaluation uses the real score or levels instead."""
+    if game == "dh":
+        return r[0] - (r[1] + r[2] + r[3]) / 3.0
+    return r[0] + 0.5 * r[1] + points_weight * r[2] / 100  # r[2]: defenders' points, negative for the dealer's team
 
 
 def seatings(game: str) -> List[tuple]:

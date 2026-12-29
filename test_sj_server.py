@@ -111,10 +111,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_stale_play_during_throw_warning_is_ignored(self):
         self.set_up_play()
         room = self.room
-        view = server.clone_sj_view_for_ai(room, 0)
+        search = self.manager._snapshot_search(0)
         room.phase = SPhase.THROW_FAILED  # frame and turn IDs have not changed
-        await self.manager._sj_ai_play_suggest_task(
-            self.connections[0], 0, room.frame_id, room.turn_seq, view)
+        await self.manager._ai_search_suggest_task(
+            self.connections[0], 0, room.frame_id, room.turn_seq, search)
         self.assertTrue(self.messages[0].empty())
 
     async def test_auto_play_finishes_broadcast_on_slow_socket(self):

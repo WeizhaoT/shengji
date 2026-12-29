@@ -16,9 +16,11 @@
 | 等级 | 含义 | 判定（用第 6 节的工具） |
 |---|---|---|
 | G1 | 强于规则程序 `auto` | dev 集单侧 95% 下界 > 0 |
-| G2 | 强于现有 AI `current` | dev 集单侧 95% 下界 > 0 |
+| G2 | 强于固定基准 `current` | dev 集单侧 95% 下界 > 0 |
 | **G3（交付目标）** | 可以替换现有 AI | **final 集**：拱猪下界 > **+10 分/局**；升级下界 > **+0.05 级/局**；0 次违规；延迟达标 |
 | G4 | 稳健 | 专门针对它训练的对手也赢不了多少（6.6 节），并如实报告数值 |
+
+`current` 是**固定不变**的对比基准：开始训练时的拱猪 AI（第 1 版，每步抽 48 副牌）和升级 AI v6。游戏现在用的 AI 都已换成更强的新版：拱猪 [`dh_ai_v2.py`](../dh_ai_v2.py)（写法 `module:dh_ai_v2`），升级 [`shengji_ai_v8.py`](../shengji_ai_v8.py)（写法 `module:shengji_ai_v8`），见第 2 节。**G3 要对固定基准和新版都达标**，否则换上去反而退步。
 
 延迟上限（笔记本 CPU，单步 p95）：纯网络 ≤ 100 ms；网络加搜索 ≤ 5 s。
 
@@ -63,13 +65,18 @@
 - 差值要分别看“坐庄”和“防守”，评测会自动输出。
 - 队友默认是同一个 agent。
 
-**C4 搜索**（需要新写代码，建议新建 `training/search.py`）
+**C4 搜索**
+先用现成的 `blend:` agent：运行游戏 AI 的搜索（拱猪第 2 版，升级 v8），再按“网络优势 × w + 搜索平均分 × (1 − w)”选牌。这是目前拱猪最强的方案（见第 2 节）。要进一步提高，再写专门的搜索（建议新建 `training/search.py`）：
 1. 对每个候选动作，用现有抽样器抽 N 个可能的牌局：拱猪 `advanced_ai._dh_sample_worlds`，升级 `shengji_ai_v6._sj_sample_worlds`。所有候选必须用**同一批**牌局。
-2. 在每个牌局里用快策略打完当前一墩，再用 `value` 头估计**自己视角**的结果；编码时只能用自己看得到的信息。
-3. 取平均后与 `adv` 加权合并，权重在 dev 集上选。
-4. 升级剩 3 张以内时保留 v6 的精确残局搜索。
+2. 在每个牌局里用快速打法打完当前一墩，再用 `value` 头估计**自己视角**的结果；编码时只能用自己看得到的信息。
+3. 取平均后与 `adv` 加权合并，权重在 dev 集上选，再换一段牌局确认。
+4. 升级剩 3 张以内时保留现有的精确残局搜索。
 
-**C5 其余阶段**：`encode_actions` 已支持这些阶段的动作。为每个阶段生成候选和同样的“同牌分支”标签，单独训练一个输出头，一次只替换一个阶段。换牌最多 2,600 种、亮牌最多 81 种，可以穷举。埋底有 13,884,156 种，需从现有策略出发生成 32–128 套。
+“快速打法”是搜索里把抽到的牌局一路打完用的简单规则，写法 `fast`。它决定搜索的评分准不准，但不直接出牌。
+
+**C5 其余阶段**：一次只替换一个阶段，对打时双方出牌相同，只有这一阶段不同。
+- 亮牌、叫主：代码已有（5.7 节）。拱猪亮牌已由 `dh_ai_v2` 的搜索决定，亮牌网络要先赢过它才有用；升级叫主还没有学到东西。
+- 换牌、埋底：`encode_actions` 已支持，还缺候选生成。换牌最多 2,600 种，可以先用网络粗选再标注。埋底有 13,884,156 种，需从现有策略出发生成 32–128 套。
 
 ---
 
@@ -79,9 +86,33 @@
 
 | 发现 | 数据 | 含义 |
 |---|---|---|
-| 拱猪 AI 看到所有人的牌也没变强 | −21 ± 29 分/局，160 局 | 拱猪的瓶颈不是猜牌，而是推演中的打法和估值 |
+| **拱猪每步抽 300 副牌，而不是 48 副** | 打法不变，对 `current` **+32 ± 8 分/局**（200 副） | 旧版最大的问题：样本太少，选牌常由运气决定 |
+| 再换上调好的快速打法，去掉手写加减分 | 对 `current` **+49 ± 10 分/局**（200 副） | `dh_ai_v2.py` 的第一版。只抽 48 副时，同样的改动没有可测出的提升 |
+| **拱猪新版的 final 测试** | 对 `current` **+65.0 ± 11.3 分/局**，下界 +43.7（300 副 final 牌），0 次违规，平均 50 毫秒/步 | 达到 G3 对固定基准的要求。记录在 `final_tests.jsonl` |
+| 每步抽 1,000 副 | 比 300 副 +3 ± 13 分/局（90 副） | 300 副已经够了，不要再靠加算力 |
+| 快速打法第二轮调参 | 快速打法之间 +25 ± 1，完整 AI +8.5 ± 6.4（240 副） | 已采用 |
+| **拱猪亮牌也用搜索决定** | 比原规则 **+27 ± 12 分/局** | 已采用。要求多赚 15 分才亮反而差一些（+18 ± 12） |
+| 推演开头几步先试算每种出法，再决定怎么打 | 对 `current` −28 ± 11、−26 ± 11（试算 3 副，各 120 副） | 各家等于看着别人的牌打，结果更差，不要再试 |
+| 旧版拱猪 AI 看到所有人的牌也没变强 | −21 ± 29 分/局，160 局 | 当时样本太少，这个结论对新版不一定成立 |
 | 升级 AI 读对约一半暗牌 | +0.18 ± 0.05 级/局，88 副 | 猜牌有用，但上限不高 |
 | 只把升级的猜牌换成网络 | 猜牌更准（误差 1.390 → 1.363），牌力 +0.01 ± 0.05 级 | 单独做猜牌网络不值得，它只适合当辅助任务 |
+| **拱猪：网络 + 搜索，两者评分平均** | 旧搜索：对 `current` **+40 ± 10 分/局**（100 副）。新搜索：对 `dh_ai_v2` **+26 ± 8**（w = 0.5，共 360 副）、+35 ± 11（w = 0.3，120 副） | 目前最强（490 万参数）；网络和搜索的误差不同，平均后互相抵消 |
+| 只学搜索评分的网络，再加同一个搜索 | 对 `dh_ai_v2` +21 ± 10、+23 ± 9（各 120 副） | 和上一行没有可测出的差别 |
+| 拱猪：两个网络取平均 | 比单个网络 −4 ± 9（240 副） | 没有好处 |
+| 拱猪：按别人出过的牌反推手牌 | 用拟合好的出牌模型修正抽样后，猜牌反而略差 | 网络猜牌也只比公开信息好约 4%，上限低，不要再试 |
+| 拱猪：只用网络，不搜索 | 对 `current` −22 ± 11（490 万）、−10 ± 20（1,920 万） | 单靠网络还不如现有 AI |
+| 用搜索平均分做标签（5.6 节） | 拱猪同规模网络从 −81 ± 18 提高到 −51 ± 17 | 同样的算力，标签噪声小得多 |
+| 参数从 490 万加到 1,920 万 | 加搜索后 +26 ± 12，同一批牌上 490 万为 +37 ± 14 | 瓶颈是数据，不是规模 |
+| **拱猪亮牌网络**（5.7 节） | 出牌相同，只换亮牌：**+33 ± 7 分/局**（600 副） | 现有规则太保守，尤其是手持一对 JD 时 |
+| 升级叫主网络（4.3 万决策） | 解释比例只有 0.25% | 数据不足，或现有规则已经接近最好 |
+| **升级新版 `shengji_ai_v8.py`** | 对 `current` **+0.070 ± 0.024 级/局**（400 副新牌，p = 0.0025） | 不乱甩牌、队友绝门时更常毙、队友调主时用大牌接牌权。已采用 |
+| 升级：每步搜索时间加到 9 倍 | +0.106 ± 0.055 级/局 | 算力还有用。C 程序正是为此写的 |
+| **升级：网络 + v8 搜索** | 对 v8 **+0.044 ± 0.022 级**（500 副新牌，p = 0.025）；挑选权重时测得 +0.087，偏高 | 网络既给出牌评分，也决定抽样时怎么猜暗牌（误差比 v8 低 8%）。只用评分 −0.003 ± 0.035，只用猜牌 +0.025 ± 0.034 |
+| 升级：网络 + v6 搜索 | 对 `current` −0.02 ± 0.06 级（w = 0.5） | |
+| 升级：用搜索决定埋底 | 模拟估计每次坐庄多 0.16 级，实际对局只有 +0.021 ± 0.016 级（800 副） | 没有采用。**模拟里的提升不等于对局里的提升** |
+| 升级甩牌 | 旧版副牌甩牌 354 次，失败 186 次；外面有更大单张时 95% 失败 | 推演看不到“暴露大牌”的代价。`shengji_ai_v8.py` 不再考虑这种甩牌 |
+| 升级快速打法调优 | 快速打法之间 +0.61 ± 0.01 级，但接上搜索后只有 +0.02 ± 0.03 级（200 副，每步 0.15 秒） | 快速打法变强 **不等于** 搜索变强 |
+| 升级得分权重（112 万参数，800 副） | 权重 1 比 0 强 0.046 ± 0.014 级；0.25 没有提升 | 训练时每 100 分按 1 级计；**评测仍只看级数** |
 | 数据太少的试验网络（2.4–3.8 万决策） | 对 `auto`：拱猪 −54 ± 11 分，升级 −0.21 ± 0.04 级 | 验证指标略有改善 **不等于** 变强；必须看对局，并使用 `base` + `gate` |
 
 ---
@@ -118,7 +149,7 @@ python -c "import torch; print(torch.__version__, torch.cuda.get_device_name(0),
 ### 3.3 检查
 
 ```powershell
-python -m unittest test_training test_vector_encoder test_sj_moves test_sj_belief
+python -m unittest test_training test_dh_ai_v2 test_sj_kernel test_vector_encoder test_sj_moves test_sj_belief
 python -c "from ai_league.registry import verify_chain as a; from sj_league.registry import verify_chain as b; print(a(), b())"   # 应为 (True, []) (True, [])
 python -m training.evaluate --game dh --a auto --b auto --deals 40                 # 差值恰好 0
 python -m training.evaluate --game dh --a current --b auto --deals 100             # 阳性对照：显著为正
@@ -180,9 +211,9 @@ python -m training.evaluate --game dh --a current --b auto --deals 100          
 
 一局的效用 u：
 - 拱猪：自己的得分 − 另外三家平均分（除以 100）
-- 升级：本队净升级数 + 0.5 ×（下一局坐庄 +1，否则 −1）
+- 升级：本队净升级数 + 0.5 ×（下一局坐庄 +1，否则 −1）+ w × 闲家得分/100（闲家为正，庄家为负）
 
-评测用的是更直接的量（第 6 节），不含 0.5 这一项。
+升级的目标是**级数**，得分只用来区分级数相同的结果。w 由 `--points-weight` 设定，默认 0.25；试验中 1 更好（第 2 节）。评测用的是更直接的量（第 6 节），只看级数；只有两边级数打平的牌，才用得分判断谁赢了这副牌。
 
 | 损失 | 权重 | 定义 |
 |---|---|---|
@@ -241,6 +272,8 @@ python -m training.evaluate --game dh --a current --b auto --deals 100          
 
 参考速度：Apple M4 上每个进程每分钟约 2,400 个拱猪决策或 1,500 个升级决策（rollout 为 `auto`）。用网络做 rollout 会慢一个数量级以上，请先跑 5 分钟测速。
 
+显存较小或不支持 bf16 的显卡（如 T4）会自动改用 float16。batch 按历史长度分组，减少补零。参考：T4 上 T5 约 1,800 条/秒，T20 约 780 条/秒。
+
 ### 5.5 命令
 
 ```powershell
@@ -257,6 +290,51 @@ python -m training.train --game dh --data training\data\dh_it0 training\data\dh_
 agent 的写法见 [`training/env.py`](env.py) 开头。含 `&` 的写法在 PowerShell 中必须加引号。常用 agent 请登记到 [`training/agents.json`](agents.json)，之后用 `@名字` 引用。`base` 里要写带参数的 agent 时**必须**这样做：先登记 `"dh_it1": "net:...?base=auto&gate=10"`，再写 `net:...?base=@dh_it1&gate=10`。
 
 `base` 是网络所改进的策略：网络的预测优势超过 `gate` 才偏离它。多轮之后，`base` 会一层层嵌套而变慢；当新网络在 `base` 之外已经稳定更强时，去掉 `base` 再比较一次。
+
+**大量真实结果标签**：用 `--rollout fast`，两种游戏都由 C 程序把真实牌局打完，每个局面约 1 毫秒，比用 `auto` 快几倍到几十倍。
+
+```powershell
+python -m training.selfplay --game dh --out training\data\dh_raw --minutes 60 --seed 90 --rollout fast --actors fast fast "module:dh_ai_v2?worlds=40" --rate 0.4 --eps 0.03 --shard 20000
+```
+
+`fast` 会用到少量暗牌信息（例如外面还剩的最大牌），所以只能用来做标签和生成局面，**不能**拿来对战或测牌力。没有编译器时它会退回 Python，慢得多。
+
+### 5.6 搜索打分标签（蒸馏）
+
+`--labels search` 不再把一副牌打到底，而是记录搜索 AI 给每个候选的**平均分**（拱猪为 `dh_ai_v2`，升级为 `shengji_ai_v8`）。噪声小得多，但网络最多只能学到搜索知道的东西，所以做法是：先用“同牌分支”预训练，再用它微调。
+
+```powershell
+$N = "net:training/runs/dh_it0_M/best.npz"
+python -m training.selfplay --game dh --labels search --out training\data\dh_s0 --minutes 120 --seed 20 --rate 0.12 --actors auto $N "${N}?eps=0.05"
+python -m training.train --game dh --data training\data\dh_s0 --out training\runs\dh_T5s --size T5 --init training\runs\dh_T5\best.pt --adv-only --lr 1e-4 --batch 256
+python -m training.evaluate --game dh --a "blend:training/runs/dh_T5s/best.npz?w=0.5" --b current --deals 100
+```
+
+- 必须加 `--adv-only`：这种标签没有完整的四家得分。升级再加 `--points-weight 0`，因为搜索分已经包含得分。
+- 拱猪每条标签抽 300 副牌，升级默认 48 副。靠 C 程序 [`dh_playout.c`](../dh_playout.c)、[`sj_playout.c`](../sj_playout.c) 才快得起来：有编译器时首次运行由 [`playout_kernel.py`](../playout_kernel.py) 自动编译，拱猪比 Python 快约 20 倍，结果相同。
+- Windows 请装 MinGW-w64，设 `$env:CC = "gcc"`，再运行 `python -c "import dh_ai_v2, sj_kernel; print(dh_ai_v2.KERNEL, sj_kernel.KERNEL)"`；显示 `None` 说明没有编译成功（Windows 上未测试过）。没有编译器时拱猪请加 `--worlds 48`。设 `NO_PLAYOUT_KERNEL=1` 可强制使用 Python。
+- 实现见 [`training/scored_search.py`](scored_search.py)。
+
+### 5.7 亮牌和叫主
+
+`--phase setup` 在亮牌（拱猪）或叫主（升级）时逐一尝试每种选择，包括“不亮”和“先不叫”，每种都从同一副牌打到底。训练命令不变，得到的网络用 `setup:` 接到任意出牌 agent 上：
+
+```powershell
+python -m training.selfplay --phase setup --game dh --out training\data\dh_expose --minutes 40 --seed 40 --eps 0.05 --actions 12
+python -m training.train --game dh --data training\data\dh_expose --out training\runs\dh_expose --size M --dropout 0.2 --adv-only
+$P = "net:training/runs/dh_T5s/best.npz"
+python -m training.evaluate --game dh --a "setup:training/runs/dh_expose/best.npz?gate=10&play=$P" --b $P --deals 600
+```
+
+亮牌 7 万个决策就够，加到 3 倍几乎没有变好。
+
+### 5.8 训练监测页
+
+```powershell
+python -m training.monitor --runs training\runs --data training\data --results training\results
+```
+
+浏览器打开 <http://localhost:8765>，显示正在运行的任务、训练曲线、数据量，以及对 `current` 的牌力排名。它只监听本机。Windows 上看不到进程列表，改由日志判断任务状态（未在 Windows 上测试过）。
 
 ---
 
@@ -310,7 +388,7 @@ n = ((z₁₋α + z_power) · sd / δ)²，其中 δ 是想要检测的真实差
 4. 每次 final 自动用新的牌局。
 5. 旧流程的标准是“反复测试，t ≥ 1.8 就晋级”。每测一次约有 3.6% 的误判率，测 20 次约有一半机会误判，因此已经废止。
 
-`current` 的升级 AI 是限时搜索，机器越快越强。对它的正式评测要在机器空闲时进行，进程数不超过物理核数的一半，并报告 `sec` 和 CPU 型号。需要可复现时改用 `current?iters=N`。
+两版升级 AI 都是限时搜索，机器越快越强，有没有 C 程序也影响 v8 的强度。对它的正式评测要在机器空闲时进行，进程数不超过物理核数的一半，并报告 `sec` 和 CPU 型号。需要可复现时改用 `?iters=N`。
 
 ### 6.5 统一的强度刻度
 

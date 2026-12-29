@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>训练监测</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9; --card: #fff; --ink: #191919; --muted: #666; --grid: #e7e7e7; --axis: #c2c2c2; --track: #cce3fd; --accent: #257de0;
+  --good: #006c10; --bad: #dc3c3d;
+  --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --page: #0b0b0b; --card: #191919; --ink: #efefef; --muted: #9c9c9c; --grid: #303030; --axis: #474747; --track: #0f4a96; --accent: #338ced;
+  --good: #53c556; --bad: #eb6263;
+  --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23;
+} }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 20px; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 10px; }
+.muted { color: var(--muted); font-size: 13px; }
+.bad { color: var(--bad); }
+.good { color: var(--good); }
+section { background: var(--card); border: 1px solid var(--grid); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; min-width: 0; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 0 16px; }
+.task { display: grid; grid-template-columns: 110px 1fr 150px; gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--grid); }
+.task:first-child { border-top: 0; padding-top: 0; }
+.task .time { text-align: right; font-variant-numeric: tabular-nums; }
+.task.new { animation: flash 6s ease-out; }
+@keyframes flash { from { background: var(--track); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .task.new { animation: none; } }
+.bar { grid-column: 2 / 4; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+ol { margin: 0; padding-left: 20px; }
+.champion { font-size: 20px; font-weight: 600; line-height: 1.35; }
+.verdict { margin: 2px 0 12px; }
+tr.top td { font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th { white-space: nowrap; text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; }
+th, td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 8px; font-size: 13px; }
+.key { display: inline-block; width: 16px; height: 0; border-top: 3px solid; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.plot { position: relative; }
+svg { display: block; width: 100%; height: 260px; touch-action: pan-y; }
+svg text { fill: var(--muted); font-size: 12px; }
+.tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: nowrap; box-shadow: 0 2px 10px #0003; }
+.tip b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+.controls { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; font-size: 14px; }
+select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--axis); border-radius: 6px; padding: 3px 8px; }
+@media (max-width: 620px) { .task { grid-template-columns: 1fr auto; } .task .what { grid-column: 1 / 3; grid-row: 2; } .bar { grid-column: 1 / 3; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>训练监测</h1><span class="muted" id="status" role="status">正在读取…</span></header>
+  <div class="two">
+    <section><h2>当前最强：拱猪</h2><div id="best-dh"></div></section>
+    <section><h2>当前最强：升级</h2><div id="best-sj"></div></section>
+  </div>
+  <section><h2>正在进行</h2><div id="tasks"></div></section>
+  <section id="queueBox" hidden><h2>接下来</h2><ol id="queue"></ol></section>
+  <div class="controls"><label for="metric">曲线显示</label>
+    <select id="metric"><option value="1">解释率（%）</option><option value="2">每次决策的预期增益</option></select></div>
+  <div class="two">
+    <section><h2>拱猪训练曲线</h2><div class="legend" id="legend-dh"></div><div class="plot" id="plot-dh"></div></section>
+    <section><h2>升级训练曲线</h2><div class="legend" id="legend-sj"></div><div class="plot" id="plot-sj"></div></section>
+  </div>
+  <section><h2>牌力测试结果</h2>
+    <p class="muted">优势为正表示 A 更强。拱猪单位是分/局，升级是级/局；误差超过优势的一半时还不能下结论。升级以级数为准，级数相等时才看得分差。</p>
+    <div class="scroll" id="results"></div></section>
+  <section><h2>全部训练</h2>
+    <p class="muted">解释率：模型能解释的出牌优劣差异占比。数据或标签不同的训练之间，不能直接比较。</p>
+    <div class="scroll" id="runs"></div></section>
+  <section><h2>训练数据</h2><div class="scroll" id="data"></div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id), GAME = { dh: "拱猪", sj: "升级" }, NS = "http://www.w3.org/2000/svg";
+let state = null, known = null, lastOk = 0;
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k === "style" ? n.style.cssText = v : n[k] = v;
+  n.append(...kids.filter(k => k != null));
+  return n;
+}
+function svg(tag, attrs, text) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text != null) n.textContent = text;
+  return n;
+}
+const duration = s => s < 60 ? `${Math.round(s)} 秒` : s < 5400 ? `${Math.floor(s / 60)} 分 ${String(Math.floor(s % 60)).padStart(2, "0")} 秒` : `${(s / 3600).toFixed(1)} 小时`;
+const clock = t => new Date(t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+const digits = game => game === "dh" ? 1 : 3;
+
+function table(host, head, rows, numeric) {
+  if (!rows.length) return host.replaceChildren(el("p", { className: "muted", textContent: "还没有内容。" }));
+  const cls = i => numeric.includes(i) ? "num" : "";
+  host.replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { textContent: h, className: cls(i), scope: "col" })))),
+    el("tbody", {}, ...rows.map(r => el("tr", {}, ...r.map((c, i) => c instanceof Node ? el("td", { className: cls(i) }, c) : el("td", { textContent: c, className: cls(i) })))))));
+}
+
+function drawTasks() {
+  const seen = new Set(), items = state.tasks.map(t => {
+    const id = [t.where, t.game, t.title, t.detail.split("，")[0], Math.round((state.now - t.elapsed) / 90)].join("|"); seen.add(id);
+    const left = t.limit ? t.limit - t.elapsed : null;
+    return el("div", { className: "task" + (known && !known.has(id) && t.elapsed < 60 ? " new" : "") },
+      el("div", { className: "muted", textContent: t.where }),
+      el("div", { className: "what" }, el("strong", { textContent: (GAME[t.game] && !t.title.includes(GAME[t.game]) ? GAME[t.game] + "：" : "") + t.title }), el("div", { className: "muted", textContent: t.detail })),
+      el("div", { className: "time" }, duration(t.elapsed), left != null ? el("div", { className: "muted", textContent: left > 0 ? `最多还剩 ${duration(left)}` : "即将结束" }) : null),
+      t.limit ? el("div", { className: "bar" }, el("i", { style: `width:${Math.min(100, 100 * t.elapsed / t.limit)}%` })) : null);
+  });
+  known = seen;
+  $("tasks").replaceChildren(...(items.length ? items : [el("p", { className: "muted", textContent: "现在没有任务在运行。" })]));
+  $("queueBox").hidden = !state.queue.length;
+  $("queue").replaceChildren(...state.queue.map(q => el("li", { textContent: q })));
+}
+
+function drawBest(game) {
+  const { rows } = state.best[game], unit = game === "dh" ? "分/局" : "级/局", d = digits(game);
+  const num = v => (v > 0 ? "+" : "") + v.toFixed(d), pm = r => r ? `${num(r.margin)} ± ${r.se.toFixed(d)}` : "未测";
+  const top = rows[0], sure = top && top.current.margin > 2 * top.current.se, ahead = top && top.current.margin > 0;
+  let verdict = "还没有新模型和现有 AI 对打过。";
+  if (sure) verdict = `对现有 AI ${pm(top.current)} ${unit}（${top.current.deals} 副牌），明显更强；每步 ${top.ms.toFixed(0)} 毫秒。`;
+  else if (ahead) verdict = `最接近的是“${top.name}”，对现有 AI ${pm(top.current)} ${unit}（${top.current.deals} 副牌），领先还不能确定。`;
+  else if (top) verdict = `最接近的是“${top.name}”，对现有 AI ${pm(top.current)} ${unit}（${top.current.deals} 副牌），${top.current.margin < -2 * top.current.se ? "仍然落后" : "基本打平"}。`;
+  const list = rows.map(r => ({ ...r, own: false }));
+  list.splice(sure ? list.filter(r => r.current.margin > 0).length : 0, 0, { name: "现有 AI", own: true });
+  const box = el("div", { className: "scroll" });
+  table(box, ["排名", "模型", `对现有 AI（${unit}）`, "牌数", "每步毫秒"], list.map((r, i) =>
+    [i + 1, r.name, r.own ? "基准" : pm(r.current), r.own ? "" : r.current.deals, r.own ? "" : r.ms.toFixed(0)]), [2, 3, 4]);
+  box.querySelector("tbody tr").className = "top";
+  $("best-" + game).replaceChildren(el("div", { className: "champion", textContent: sure ? top.name : "现有 AI" }), el("div", { className: "muted verdict", textContent: verdict }), box);
+}
+
+function niceStep(span, n) {
+  const raw = span / n, p = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(k => k * p).find(s => s >= raw);
+}
+
+function drawChart(game) {
+  const host = $("plot-" + game), m = +$("metric").value, runs = state.runs.filter(r => r.game === game && r.slot != null);
+  $("legend-" + game).replaceChildren(...runs.map(r => el("span", {},
+    el("span", { className: "key", style: `border-color:var(--s${r.slot})` }), r.label + (r.active ? "（训练中）" : ""))));
+  if (!runs.length) return host.replaceChildren(el("p", { className: "muted", textContent: "还没有训练记录。" }));
+  const W = Math.max(300, host.clientWidth), H = 260, L = 46, R = 14, T = 10, B = 34;
+  const all = runs.flatMap(r => r.points), xMax = Math.max(1, ...all.map(p => p[0])) * 1.02;
+  const top = Math.max(...all.map(p => p[m]), 0.001), low = Math.min(0, Math.max(-0.15 * top, Math.min(...all.map(p => p[m]))));
+  const x = v => L + (W - L - R) * v / xMax, y = v => T + (H - T - B) * (1 - (Math.max(low, v) - low) / (top * 1.06 - low));
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${GAME[game]}训练曲线，数值见“全部训练”表格` });
+  const dy = niceStep(top - low, 5), dx = niceStep(xMax, 6), dec = Math.max(0, -Math.floor(Math.log10(dy) + 1e-9));
+  for (let v = Math.ceil(low / dy) * dy; v <= top * 1.06; v += dy) {
+    s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: Math.abs(v) < dy / 9 ? "var(--axis)" : "var(--grid)" }),
+      svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, (Math.abs(v) < dy / 9 ? 0 : v).toFixed(dec)));
+  }
+  for (let v = 0; v <= xMax; v += dx) s.append(svg("text", { x: x(v), y: H - B + 18, "text-anchor": "middle" }, +v.toFixed(2)));
+  s.append(svg("text", { x: W - R, y: H - 2, "text-anchor": "end" }, "训练用时（分钟）"));
+  for (const r of runs) {
+    const c = `var(--s${r.slot})`, end = r.points.at(-1);
+    s.append(svg("polyline", { points: r.points.map(p => `${x(p[0])},${y(p[m])}`).join(" "), fill: "none", stroke: c, "stroke-width": 2, "stroke-linejoin": "round" }),
+      svg("circle", { cx: x(end[0]), cy: y(end[m]), r: 4, fill: c, stroke: "var(--card)", "stroke-width": 2 }));
+  }
+  const hair = svg("line", { y1: T, y2: H - B, stroke: "var(--axis)", visibility: "hidden" }), tip = el("div", { className: "tip", hidden: true });
+  s.append(hair);
+  s.addEventListener("pointermove", e => {
+    const box = s.getBoundingClientRect(), at = (e.clientX - box.left) * W / box.width, minute = (at - L) / (W - L - R) * xMax;
+    if (minute < 0 || minute > xMax) return leave();
+    const rows = runs.filter(r => minute <= r.points.at(-1)[0] + xMax / 50).map(r => [r, r.points.reduce((a, b) => Math.abs(b[0] - minute) < Math.abs(a[0] - minute) ? b : a)]);
+    if (!rows.length) return leave();
+    hair.setAttribute("x1", at); hair.setAttribute("x2", at); hair.setAttribute("visibility", "visible");
+    tip.replaceChildren(el("div", { className: "muted", textContent: `约 ${minute.toFixed(1)} 分钟` }), ...rows.sort((a, b) => b[1][m] - a[1][m]).map(([r, p]) => el("div", {},
+      el("span", { className: "key", style: `border-color:var(--s${r.slot})` }), el("b", { textContent: p[m].toFixed(m === 1 ? 2 : digits(game)) + (m === 1 ? "%" : "") }), r.label)));
+    tip.hidden = false;
+    tip.style.top = "8px"; tip.style.left = Math.max(0, at > W / 2 ? at - tip.offsetWidth - 12 : at + 12) + "px";
+  });
+  const leave = () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); };
+  s.addEventListener("pointerleave", leave);
+  host.replaceChildren(s, tip);
+}
+
+function draw() {
+  drawTasks(); drawBest("dh"); drawBest("sj");
+  for (const g of ["dh", "sj"]) if (!$("plot-" + g).matches(":hover")) drawChart(g);
+  table($("results"), ["完成时间", "游戏", "A", "B", "A 的优势", "误差（±1 标准误）", "得分差", "牌数", "A 每步毫秒"], state.results.map(r => {
+    const sure = Math.abs(r.margin) > 2 * r.se;
+    return [clock(r.time), GAME[r.game], r.a, r.b, el("strong", { className: sure ? (r.margin > 0 ? "good" : "bad") : "", textContent: (r.margin > 0 ? "+" : "") + r.margin.toFixed(digits(r.game)) + (sure ? "" : "（不确定）") }),
+      r.se.toFixed(digits(r.game)), r.points_margin == null ? "" : `${r.points_margin > 0 ? "+" : ""}${r.points_margin.toFixed(1)} ± ${r.points_se.toFixed(1)}`, r.deals, r.ms.toFixed(1)];
+  }), [4, 5, 6, 7, 8]);
+  table($("runs"), ["模型", "游戏", "状态", "已训练", "最新解释率", "最好解释率", "最好时的预期增益"], [...state.runs].reverse().map(r =>
+    [r.label, GAME[r.game], r.active ? "训练中" : "已结束", `${r.last[0].toFixed(1)} 分钟`, r.last[1].toFixed(2) + "%", r.best[1].toFixed(2) + "%", r.best[2].toFixed(digits(r.game))]), [3, 4, 5, 6]);
+  table($("data"), ["位置", "文件夹", "决策数"], state.data.map(d => [d.where, d.name, d.n.toLocaleString()]), [2]);
+}
+
+function showStatus(error) {
+  const parts = lastOk ? [`更新于 ${new Date(lastOk).toLocaleTimeString("zh-CN")}`] : [];
+  if (error) parts.push("连接中断，正在重试");
+  for (const r of state?.remotes ?? []) parts.push(`${r.name}：${r.online ? "在线" + (r.note ? "，" + r.note : "") : "离线"}`);
+  $("status").textContent = parts.join("　·　");
+  $("status").classList.toggle("bad", !!error);
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/state");
+    if (!res.ok) throw new Error(res.status);
+    state = await res.json(); lastOk = Date.now(); draw(); showStatus(false);
+  } catch (e) { console.error(e); showStatus(true); }
+  setTimeout(refresh, 5000);
+}
+$("metric").addEventListener("change", () => state && draw());
+addEventListener("resize", () => state && draw());
+refresh();
+</script>
+</body>
+</html>
