@@ -180,19 +180,21 @@ def apply_belief(ctx: dict, seat: int, logits: np.ndarray) -> None:
 
 
 class BlendAgent(NetAgent):
-    """Runs the game AI's search and ranks its candidates by w * advantage + (1 - w) * search score.
+    """Runs the game AI's search and ranks its candidates by w * advantage + (1 - w) * search score (w below 1).
 
-    Both are centred over the candidates and in the same unit (points per frame, levels per hand).
+    Both are in the same unit (points per frame, levels per hand).
+    deals (sj): the advantage counts like that many sampled deals instead, so that it fades when there is time to sample more.
     In Shengji the network also says which hidden hands are likely (belief=0 turns that off).
     """
 
     def __init__(self, path: str, w: float = 0.5, worlds: Optional[int] = None, sec: float = 0.15, iters: Optional[int] = None,
-                 belief: bool = True):
+                 belief: bool = True, wide=False, deals: Optional[float] = None):
         from .scored_search import ScoredSearch
         super().__init__(path)
         game = self.net.config["game"]
-        self.search, self.w, self.budget = ScoredSearch(game), w, dict(worlds=worlds, sec=sec, iters=iters)
-        self.unit, self.belief = 100.0 if game == "dh" else 1.0, belief and game == "sj"
+        self.search, self.w, self.budget = ScoredSearch(game, wide), w, dict(worlds=worlds, sec=sec, iters=iters)
+        self.deals = deals
+        self.belief = None if game == "dh" else belief
 
     # Everything before the first trick is the game AI's own search or rule, as in the AI this agent is compared with.
     def trade(self, room, seat): return self.search.module.ai_dh_trade(room, seat)
@@ -201,24 +203,34 @@ class BlendAgent(NetAgent):
     def bury(self, room, seat): return self.search.module.ai_sj_bury(self.search.module.clone_sj_view_for_ai(room, seat), seat)
 
     def play(self, room, seat):
-        budget, known = dict(self.budget), {}
-        if self.belief:
-            start, cands = time.perf_counter(), env.candidates(room, seat)
-            if len(cands) > 1:
-                q = self.scores(room, seat, cands)
-                known = {tuple(sorted(c.alias for c in p)): x for p, x in zip(cands, q)}
-                logits = self.out["belief"].reshape(ve.N_CARDS, 10)
-                budget.update(sec=budget["sec"] - (time.perf_counter() - start), belief=lambda ctx: apply_belief(ctx, seat, logits))
-        ids, found = self.search(room, seat, **budget)
+        return self._play_sj(room, seat) if self.belief is not None else self._play_dh(room, seat)
+
+    def _play_dh(self, room, seat):
+        ids, found = self.search(room, seat, **self.budget)
         if len(found) < 2:
             return ids
-        s, names = np.array([v for _, v in found]), [tuple(sorted(c.alias for c in p)) for p, _ in found]
-        q = np.array([known[n] for n in names]) if all(n in known for n in names) else self.scores(room, seat, [p for p, _ in found])
+        s, q = np.array([v for _, v in found]), 100.0 * self.scores(room, seat, [p for p, _ in found])
         if not np.isfinite(q).all():
             return ids
-        q = self.unit * q
         best = int(np.argmax(self.w * (q - q.mean()) + (1 - self.w) * (s - s.mean())))
         return [c.card_id for c in found[best][0]]
+
+    def _play_sj(self, room, seat):
+        """The network's opinion is added before the search starts, because the search drops weak plays on the way: scores of plays
+        dropped after a few deals cannot be compared with the others afterwards."""
+        start, budget = time.perf_counter(), dict(self.budget)
+        budget["plays"] = plays = self.search.plays(room, seat)
+        if len(plays) > 1:
+            q = self.scores(room, seat, plays)
+            logits = self.out["belief"].reshape(ve.N_CARDS, 10)
+            if np.isfinite(q).all() and (self.w > 0 or self.deals):
+                share = 1.0 if self.deals else self.w / (1 - self.w)
+                known = {tuple(sorted(c.alias for c in p)): share * float(x) for p, x in zip(plays, q)}
+                budget.update(prior=lambda roots: [known[tuple(sorted(c.alias for c in p))] for p in roots], prior_deals=self.deals)
+            if self.belief:
+                budget["belief"] = lambda ctx: apply_belief(ctx, seat, logits)
+            budget["sec"] -= time.perf_counter() - start
+        return self.search(room, seat, **budget)[0]
 
 
 class SetupAgent(env.Agent):

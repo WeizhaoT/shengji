@@ -38,6 +38,7 @@ from advanced_ai import (
     ai_sj_play,
     clone_sj_view_for_ai,
 )
+from auto_play import autopilot_double_hearts
 from game_engine import DoubleHeartsRoom, GameConfig, GamePhase
 from shengji_engine import ShengjiConfig, ShengjiRoom, SPhase, call_strength, level_to_laps
 
@@ -207,6 +208,13 @@ class BaseConnectionManager:
         view = copy.deepcopy(self.room)
         return lambda: {"PLAY": ai_dh_play, "TRADE": ai_dh_trade, "EXPOSE": ai_dh_expose}[mode](view, seat)
 
+    def _absent_player(self, seat: int) -> Callable[[], List[int]]:
+        """What to play for a seat on 托管 or out of time. DoubleHearts: simple rules, never the AI, so that being away costs points."""
+        if self.game_type == "shengji":
+            return self._snapshot_search(seat)
+        ids = autopilot_double_hearts(self.room, seat)
+        return lambda: ids
+
     async def _ai_search_suggest_task(
         self,
         conn_id: str,
@@ -375,7 +383,7 @@ class BaseConnectionManager:
             info = self.room.seats[seat]
             if info is None or not (info.auto_play or info.auto_play_once):
                 return
-            search = self._snapshot_search(seat)
+            search = self._absent_player(seat)
         ids = await asyncio.to_thread(search)
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
@@ -415,7 +423,7 @@ class BaseConnectionManager:
             if info.timeout_streak >= 2:
                 info.auto_play = True
                 reason = "2 consecutive timeouts -> 托管 enabled, auto-play"
-            search = self._snapshot_search(seat)
+            search = self._absent_player(seat)
         ids = await asyncio.to_thread(search)
         async with self._get_lock():
             phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
@@ -1434,7 +1442,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 return
             if self.room.phase not in (SPhase.DEALING, SPhase.CALLING):
                 return
-            if SHENGJI_BOT_VERSION in ("v2", "v5", "v6", "v8"):
+            if SHENGJI_BOT_VERSION in ("v2", "v5", "v6", "v8", "v9", "v10", "net"):
                 card_ids = self._compute_ai_suggestion(seat, "CALL")
             if not card_ids and self.room.phase != SPhase.CALLING:
                 return

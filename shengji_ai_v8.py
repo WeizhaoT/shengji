@@ -322,11 +322,12 @@ def _simulate_from_root_v8(
     a_es, a_ord, a_pts, a_is_j, a_is_a,
     ts, tr, aliases,
     es_str_table,
+    rule=None,
 ) -> float:
     if sj_kernel.KERNEL is not None:
         play = root_play if base_lead_i else _unbeaten_part(root_play, hands_0, seat, a_es, ts, tr, aliases, es_str_table)
         def_score = sj_kernel.playout(sj_kernel.trump(ts, tr), hands_0, base_trick_i, play, base_voids_m, base_rem_cnt,
-                                      base_top_ord, base_def_score, seat, dealer_team, k_pts, _PARAMS_C)
+                                      base_top_ord, base_def_score, seat, dealer_team, k_pts, *(rule or (_PARAMS_C,)))
         return v5._eval_v5_terminal(def_score, threshold, step, i_am_defender)
     hands = [list(hands_0[0]), list(hands_0[1]), list(hands_0[2]), list(hands_0[3])]
     trick = [(s, list(cs)) for s, cs in base_trick_i]
@@ -473,11 +474,19 @@ def ai_sj_play(
     sig_weight: float = 0.5,
     scores: Optional[list] = None,
     belief: Optional[Callable[[dict], None]] = None,
+    plays: Optional[List[List[SCard]]] = None,
+    rule: Optional[tuple] = None,
+    prior: Optional[Callable[[List[List[SCard]]], List[float]]] = None,
+    prior_deals: Optional[float] = None,
 ) -> List[int]:
     """Paired CRN + Statistical Paired-SE Racing + Fast Suit-Master Scan.
 
     `scores`, if given, receives (cards, average score) of every play searched; it stays empty when no search was needed.
     `belief`, if given, may change the weights in the belief context (shengji_bot/belief.py) from which hidden hands are sampled.
+    `plays`: what to compare; by default this version's own list, which is narrow (see sj_plays.py).
+    `rule`: (weights, compiled rule) that plays the sampled deals to the end, in place of this version's.
+    `prior(plays)`: what is thought of each play before the search, in levels, for example by a network. With `prior_deals` it counts
+    like that many sampled deals, so it matters less and less; without, it is added to every result. Not used in the last three tricks.
     """
     deadline = time.perf_counter() + max(0.05, float(time_budget_s))
     hand = room.seats[seat].hand
@@ -485,7 +494,7 @@ def ai_sj_play(
         return []
     ts, tr = room.trump_suit, room.trump_rank
     is_lead = not room.lead_cards
-    roots = _sj_lead_candidates(room, seat) if is_lead else _sj_follow_candidates_v2(room, seat)
+    roots = plays or (_sj_lead_candidates(room, seat) if is_lead else _sj_follow_candidates_v2(room, seat))
     if not roots:
         return [hand[0].card_id]
 
@@ -571,6 +580,11 @@ def ai_sj_play(
         for i, cs in enumerate(roots):
             if resolve_shengji_trick(trick + [(seat, cs)], ts, tr) == seat:
                 root_sigs[i] += TAKE_OVER
+    opinion = prior(roots) if prior is not None else [0.0] * len(roots)
+    if prior_deals is None:
+        root_sigs, opinion = [a + b for a, b in zip(root_sigs, opinion)], [0.0] * len(roots)
+    else:
+        opinion = [prior_deals * x for x in opinion]
     n_roots = len(root_move_lists)
     dealer_team = team_of(room.dealer)
     i_am_defender = (seat & 1) != dealer_team
@@ -581,7 +595,7 @@ def ai_sj_play(
     rng = random.Random((room.frame_id * 1013) ^ (room.turn_seq * 131) ^ (seat * 37) ^ (len(hand) * 7))
 
     active = list(range(n_roots))
-    sum_scores = [0.0] * n_roots
+    sum_scores = list(opinion)  # and later the sum of the results
     # Store per-world scores only for surviving active moves -> exact paired SE against leader!
     hist: List[List[float]] = [[] for _ in range(n_roots)]
     worlds_cap = max_iters // max(1, min(4, n_roots)) if max_iters is not None else 10**9
@@ -612,7 +626,7 @@ def ai_sj_play(
                 base_trick_i, base_lead_i, base_voids_m, base_def_score,
                 seat, dealer_team, i_am_defender, threshold, step,
                 base_rem_cnt, base_top_ord, suit_desc,
-                a_es, a_ord, a_pts, a_is_j, a_is_a, ts, tr, aliases, es_str_table,
+                a_es, a_ord, a_pts, a_is_j, a_is_a, ts, tr, aliases, es_str_table, rule,
             )
             world_vals.append((idx, sc))
         if aborted:
@@ -638,9 +652,10 @@ def ai_sj_play(
                     new_active.append(idx)
                     continue
                 # Paired variance of (hl[w] - hi[w])
+                mean = diff_m - (opinion[leader] - opinion[idx]) / w_count
                 ss = 0.0
                 for w in range(w_count):
-                    d = (hl[w] - hi[w]) - diff_m
+                    d = (hl[w] - hi[w]) - mean
                     ss += d * d
                 se = sqrt(ss / (w_count * (w_count - 1))) if w_count > 1 else 1e9
                 # Require stronger evidence early to avoid cutting a sneaky winner
@@ -654,7 +669,10 @@ def ai_sj_play(
 
     if w_count == 0:
         return fallback
-    if scores is not None:
-        scores.extend((cs, s / len(h)) for cs, s, h in zip(roots, sum_scores, hist) if h)
     best_i = max(active, key=lambda i: sum_scores[i])
+    if scores is not None:
+        # A dropped play was tried on fewer deals than the best one, perhaps luckier ones. Its plain average could then beat the best
+        # play's, so every play is measured by its difference to the best play on the deals that both were tried on.
+        top, best = sum_scores[best_i] / w_count, hist[best_i]
+        scores.extend((cs, top - sum(b - x for b, x in zip(best, h)) / len(h)) for cs, h in zip(roots, hist) if h)
     return [c.card_id for c in roots[best_i]]

@@ -115,7 +115,7 @@ function drawTasks() {
     return el("div", { className: "task" + (known && !known.has(id) && t.elapsed < 60 ? " new" : "") },
       el("div", { className: "muted", textContent: t.where }),
       el("div", { className: "what" }, el("strong", { textContent: (GAME[t.game] && !t.title.includes(GAME[t.game]) ? GAME[t.game] + "：" : "") + t.title }), el("div", { className: "muted", textContent: t.detail })),
-      el("div", { className: "time" }, duration(t.elapsed), left != null ? el("div", { className: "muted", textContent: left > 0 ? `最多还剩 ${duration(left)}` : "即将结束" }) : null),
+      el("div", { className: "time" }, duration(t.elapsed), left != null ? el("div", { className: "muted", textContent: left > 0 ? `${t.total ? "大约" : "最多"}还剩 ${duration(left)}` : "即将结束" }) : null),
       t.limit ? el("div", { className: "bar" }, el("i", { style: `width:${Math.min(100, 100 * t.elapsed / t.limit)}%` })) : null);
   });
   known = seen;

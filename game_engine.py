@@ -28,8 +28,8 @@ EXPOSABLES: Tuple[str, ...] = (TRANS, SHEEP, PIG, ACEH)
 TRADE_SIZE = 3
 TRADE_ORDER: Tuple[int, ...] = (1, 2, 3, 0)
 
+DEAL_CARD_DELAY = 0.07  # seconds; twice as fast as the Java version's 0.14
 # Exact Java Table.java delay constants (seconds)
-DEAL_CARD_DELAY = 0.14
 LAST_CARD_AUTO_DELAY = 0.5
 LAST_ROUND_DELAY = 0.8
 FRAME_END_DELAY = 1.0

@@ -64,13 +64,14 @@ def trump(ts: Optional[str], tr: str) -> Trump:
 
 
 def playout(t: Trump, hands: Sequence[List[int]], trick: Sequence[Tuple[int, List[int]]], play: List[int], voids: Sequence[int],
-            left: Sequence[int], top: Sequence[int], score: int, seat: int, dealer_team: int, kitty_points: int, weights) -> int:
+            left: Sequence[int], top: Sequence[int], score: int, seat: int, dealer_team: int, kitty_points: int, weights, kernel=None) -> int:
     """Defenders' points, kitty included, after `seat` plays `play` (empty: the rule's choice) and the rule plays on.
 
     A throw must already be reduced to what the other hands let through. `weights`: PARAMS as a C array.
+    `kernel`: another compiled rule (sj_playout_v10.c) in place of KERNEL.
     """
     last, n_last, last_winner = (_Short * 40)(), _Int(), _Int()
-    score = KERNEL.playout(
+    score = (kernel or KERNEL).playout(
         ctypes.byref(t.c), _shorts([a for h in hands for a in h]), _ints([len(h) for h in hands]), ctypes.byref(_Int(len(trick))),
         _ints([s for s, _ in trick]), _ints([len(cs) for _, cs in trick]), _shorts([a for _, cs in trick for a in cs]),
         _shorts(play), len(play), _ints(voids), _ints(left), _ints(top), score, seat, dealer_team, kitty_points, weights,

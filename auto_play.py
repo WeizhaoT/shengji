@@ -1,4 +1,7 @@
-"""Compact rule-aware auto-play AI (<200 lines) for DoubleHearts & Shengji."""
+"""Simple rule-based players without search.
+
+autopilot_double_hearts   what the game plays for an absent DoubleHearts player (托管, or no answer in time)
+choose_*                  the training tools' `auto` opponent; keep it as it is, old results were measured against it"""
 from __future__ import annotations
 
 from typing import Dict, List, Sequence
@@ -65,6 +68,32 @@ def choose_double_hearts_play(room: DoubleHeartsRoom, seat: int) -> List[int]:
         return (100 + shed, max(c.rank_value for c in p))
 
     return [c.card_id for c in max(plays, key=follow_score)]
+
+
+def autopilot_double_hearts(room: DoubleHeartsRoom, seat: int) -> List[int]:
+    """Plays from high to low by fixed rules, on purpose without any thought: being away should cost points.
+
+    Following: the highest cards that do not beat the best on the table. Cannot follow suit: the highest cards of the other suits,
+    the pig or a heart first among equals. Every choice would take the trick: the highest cards as last player, else the lowest,
+    without the pig if possible. Leading: the lowest card that is worth nothing, as a pair if there are two.
+    """
+    plays, trick = _dh_legal(room, seat), [cards for _, cards in room.current_trick]
+    if len(plays) == 1:
+        return [c.card_id for c in plays[0]]
+    if not trick:
+        def lead(p: List[Card]):
+            c = p[0]
+            return 4 if c.is_pig else 3 if c.is_transformer else 2 if c.is_negative_heart else 1 if c.is_sheep else 0, c.rank_value, -len(p)
+        return [c.card_id for c in min(plays, key=lead)]
+
+    def height(p: List[Card]):
+        return sorted(((c.rank_value, c.is_pig or c.is_negative_heart) for c in p), reverse=True)
+    below = [p for p in plays if round_result(trick + [p], room.leader) != seat]
+    if below or len(trick) == 3:
+        best = max(below or plays, key=height)
+    else:
+        best = min(plays, key=lambda p: (any(c.is_pig for c in p), height(p)))
+    return [c.card_id for c in best]
 
 
 def _sj_legal_follows(hand: Sequence[SCard], lead: Sequence[SCard], ts: str, tr: str) -> List[List[SCard]]:

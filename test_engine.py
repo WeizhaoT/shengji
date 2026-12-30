@@ -426,10 +426,10 @@ def main():
     test_round_result()
     test_validate_play()
     test_full_multiframe_simulation()
-    assert GameConfig().deal_card_delay == 0.14
+    assert GameConfig().deal_card_delay == 0.07
     assert GameConfig().last_card_auto_delay == 0.5
-    # Test slow-deal stepping (140ms default)
-    sd_room = DoubleHeartsRoom(GameConfig(num_decks=1, deal_card_delay=0.14), rng=random.Random(7))
+    # Test slow-deal stepping (70ms default)
+    sd_room = DoubleHeartsRoom(GameConfig(num_decks=1, deal_card_delay=0.07), rng=random.Random(7))
     for s in range(4):
         sd_room.sit_down(s, f"p{s}", f"t{s}", f"P{s}", s)
     for s in range(4):

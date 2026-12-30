@@ -6,19 +6,21 @@ An agent spec is `name[:argument][?key=value&key=value]`:
   auto                          rule-based policy (auto_play.py); trade/expose/call/bury as in `current`
   fast                          the rule that finishes the deals inside the game AIs' search (dh_ai_v2, shengji_ai_v8). Very quick,
                                 but it knows a little about hidden cards: use it for `--rollout` and data, never as an opponent
-  current[?worlds=48]           DoubleHearts AI version 1 (advanced_ai.py). `current` is the game's AI when training began;
-  current[?sec=0.15|iters=N]    Shengji AI v6. It stays fixed, so that all results can be compared with each other
-  module:dh_ai_v2[?worlds=300]  DoubleHearts AI version 2, the game's AI now
+  current[?worlds=48]           DoubleHearts AI version 1 (advanced_ai.py), only to compare with old results; the baseline is now @dh_classic
+  current[?sec=0.15|iters=N]    Shengji AI v6, the fixed baseline for sj
+  module:dh_ai_v2[?worlds=300]  DoubleHearts AI version 2, search without a network, the fixed baseline: improve it in a new module, not in place
   module:NAME[?sec=..]          any other module with the same functions, e.g. module:shengji_ai_v7
   file:PATH[?worlds=48]         a DoubleHearts module by path, e.g. the frozen champion
   net:PATH.npz[?base=auto&gate=10&risk=0.25&eps=0.05]   learned network (numpy, see runtime.py);
                                 several paths separated by commas: their mean
   blend:PATH.npz[?w=0.5&worlds=300&sec=0.15]   mean of the network's advantage (weight w) and the search score of dh_ai_v2 / shengji_ai_v8
+                                (sj: wide=1 compares the plays of shengji_ai_v9, wide=v10 the plays and the rule of shengji_ai_v10)
+                                sj: deals=30 instead of w: the network's advantage counts like 30 sampled deals, however many the search adds
                                 sj: the network also guesses the hidden hands that the search samples (belief=0: off)
   setup:PATH.npz[?play=SPEC&gate=5]   exposes (dh) or calls (sj) with a network trained on `selfplay --phase setup`;
                                 everything else is done by `play` (default current; put it last, it may hold its own options)
   @dh_best, @sj_best            the strongest AIs so far (network + search); @dh_classic, @sj_classic: search only. See best_ai.py
-  @NAME                         the spec saved under NAME in agents.json; use it where a spec is nested (base=@NAME)
+  @NAME[?key=value]             the spec saved under NAME in agents.json, with these options changed; use it where a spec is nested (base=@NAME)
 """
 from __future__ import annotations
 
@@ -45,6 +47,8 @@ if str(WEB) not in sys.path:
 
 import advanced_ai  # noqa: E402
 import dh_ai_v2  # noqa: E402
+import dh_plays  # noqa: E402
+import sj_plays  # noqa: E402
 import shengji_ai_v8  # noqa: E402
 import auto_play  # noqa: E402
 import shengji_ai_v6  # noqa: E402
@@ -125,11 +129,13 @@ class ModuleAgent(Agent):
 
 
 def expand(spec: str) -> str:
-    """Replace a leading @NAME by its spec."""
+    """Replace a leading @NAME by its spec. Options after the name are added and win: @sj_best?sec=1."""
     if not spec.startswith("@"):
         return spec
     saved = json.loads((Path(__file__).resolve().parent / "agents.json").read_text(encoding="utf-8"))
-    return expand(saved[spec[1:]])
+    name, _, options = spec[1:].partition("?")
+    spec = expand(saved[name])
+    return spec + ("&" if "?" in spec else "?") + options if options else spec
 
 
 def make_agent(spec: str) -> Agent:
@@ -170,17 +176,21 @@ def make_agent(spec: str) -> Agent:
                         base=make_agent(opts["base"]) if "base" in opts else None, gate=float(opts.get("gate", 0.0)))
     if name == "blend":
         from .runtime import BlendAgent
-        return BlendAgent(arg, w=float(opts.get("w", 0.5)), belief=opts.get("belief") != "0", **common)
+        return BlendAgent(arg, w=float(opts.get("w", 0.5)), deals=float(opts["deals"]) if "deals" in opts else None,
+                          belief=opts.get("belief") != "0", wide={"1": True, "v10": "v10"}.get(opts.get("wide"), False), **common)
     raise ValueError(f"unknown agent {spec!r}")
 
 
 # ---------------------------------------------------------------- candidate plays
 
-def candidates(room, seat: int) -> List[List]:
-    """Distinct legal plays considered by a learned agent (lists of card objects)."""
+def candidates(room, seat: int, wide=False) -> List[List]:
+    """Distinct legal plays considered by a learned agent (lists of card objects). wide (sj only): shengji_ai_v9's list instead of
+    v6's; "v10": the longer list of shengji_ai_v10."""
     if not isinstance(room, ShengjiRoom):
-        return advanced_ai._dh_distinct_legal_plays(room, seat)
+        return dh_plays.legal_plays(room, seat)
     view = shengji_ai_v6.clone_sj_view_for_ai(room, seat)
+    if wide:
+        return sj_plays.legal_plays(view, seat, more=wide == "v10")
     if view.lead_cards:
         out = shengji_ai_v6._sj_follow_candidates_v2(view, seat)
     else:

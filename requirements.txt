@@ -1,4 +1,4 @@
 fastapi>=0.110.0
 uvicorn>=0.29.0
 websockets>=12.0
-numpy>=1.22  # networks (best_ai.py) and vector_encoder.py; the server does not import it
+numpy>=1.22  # the networks and vector_encoder.py; without it the game's AIs play by search alone

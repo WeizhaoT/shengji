@@ -349,12 +349,13 @@ def _python_scores(plays, worlds, t: Table, deadline: float) -> List[float]:
     return [sum(r) / len(r) if k in live else -math.inf for k, r in enumerate(results)]
 
 
-def score_plays(room, seat: int, num_worlds: Optional[int] = None, race: bool = True) -> Tuple[list, List[float]]:
+def score_plays(room, seat: int, num_worlds: Optional[int] = None, race: bool = True, plays: Optional[list] = None) -> Tuple[list, List[float]]:
     """(distinct legal plays, average result of each). With one legal play, or a play of 3+ cards, no search is made.
 
+    plays: what to compare. By default the list this version has always used, which lacks some answers to a pair; see dh_plays.py.
     race=False: Python, too, tries every play in every deal, without a time limit (for training labels).
     """
-    plays = v1._dh_distinct_legal_plays(room, seat)
+    plays = plays or v1._dh_distinct_legal_plays(room, seat)
     if len(plays) == 1 or any(len(p) > 2 for p in plays):
         return plays[:1], [0.0]
     start = time.perf_counter()
@@ -415,10 +416,11 @@ def _whole_frame_scores(plans, t: Table) -> List[float]:
 EXPOSE_GATE = 0.0  # points per frame by which an exposure must beat exposing nothing
 
 
-def score_exposures(room, seat: int, num_worlds: Optional[int] = None) -> Tuple[list, List[float]]:
+def score_exposures(room, seat: int, num_worlds: Optional[int] = None, judge=None) -> Tuple[list, List[float]]:
     """(every set of cards that can be exposed, average result of each). The first set is always "nothing".
 
     Seats that have not decided yet are taken to pass.
+    `judge` plays the deals to the end in place of _whole_frame_scores.
     """
     by_alias = {}
     for c in room.seats[seat].hand:
@@ -438,7 +440,7 @@ def score_exposures(room, seat: int, num_worlds: Optional[int] = None) -> Tuple[
             for code in same:
                 raised[code] = min(raised[code] + 1, code // 3 * 3 + 2)
         return [[[raised[c] for c in h] for h in world] for world in worlds]
-    return options, _whole_frame_scores(map(exposed, options), Table(room, seat))
+    return options, (judge or _whole_frame_scores)(map(exposed, options), Table(room, seat))
 
 
 def ai_dh_expose(room, seat: int, num_worlds: Optional[int] = None) -> List[int]:

@@ -88,6 +88,17 @@ def final_alpha(game: str, ledger: Path = LEDGER) -> float:
     return 0.05 * 6 / (math.pi ** 2 * j ** 2)
 
 
+def report(out, done: int, total: int) -> None:
+    """Tell the dashboard how many deals are finished. No interim margin: stopping when it looks good would bias the test."""
+    if out:
+        f = Path(out + ".progress")
+        if done == total:
+            f.unlink(missing_ok=True)
+        else:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps([done, total]), encoding="utf-8")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game", choices=env.GAMES, required=True)
@@ -118,7 +129,11 @@ def main() -> None:
     jobs = [(a.game, first + i, a.decks, a.a, a.b) for i in range(a.deals)]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn")) as ex:
-        rows = list(ex.map(play_deal, jobs))
+        rows = []
+        report(a.out, 0, len(jobs))
+        for r in ex.map(play_deal, jobs):
+            rows.append(r)
+            report(a.out, len(rows), len(jobs))
     good = [r for r in rows if "margins" in r]
     illegal = [r for r in rows if "illegal" in r]
     # Shengji: levels decide; card points only decide deals (and a comparison) whose levels are equal.

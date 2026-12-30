@@ -1769,22 +1769,36 @@ def _ai_dh_play_v1(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_
     return [c.card_id for c in best_action]
 
 
-# DoubleHearts trading, exposing and playing: v2 (dh_ai_v2.py) by default; DH_BOT_VERSION=v1 switches back.
-DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v2").strip().lower()
-if DH_BOT_VERSION not in ("v1", "v2"):
-    raise ValueError("DH_BOT_VERSION must be v1 or v2")
+# DoubleHearts AI: "v4" (default) is dh_ai_v4.py, the strongest: a search whose playouts use a small network, corrected by the experience
+# of people. DH_BOT_VERSION=net: dh_ai_net.py, a network beside the search, which passes and exposes like v2. v3: v4's predecessor, whose network has blind spots: seeing an ace of spades it often keeps the pig, so the AI leads the ace too
+# readily. v2: no network (dh_ai_v2.py); v1: the oldest.
+DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v4").strip().lower()
+if DH_BOT_VERSION not in ("v1", "v2", "net", "v3", "v4"):
+    raise ValueError("DH_BOT_VERSION must be v1, v2, net, v3 or v4")
 
 
 def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = None, max_horizon: int = 26) -> List[int]:
     if DH_BOT_VERSION == "v1":
         return _ai_dh_play_v1(room, seat, num_worlds or 48, max_horizon)
-    import dh_ai_v2  # it imports this module, so not at the top
+    if DH_BOT_VERSION == "v4":
+        import dh_ai_v4  # these modules import this one, so not at the top
+        return dh_ai_v4.ai_dh_play(room, seat, num_worlds)
+    if DH_BOT_VERSION == "v3":
+        import dh_ai_v3
+        return dh_ai_v3.ai_dh_play(room, seat, num_worlds)
+    if DH_BOT_VERSION == "net":
+        import dh_ai_net
+        return dh_ai_net.ai_dh_play(room, seat, num_worlds)
+    import dh_ai_v2
     return dh_ai_v2.ai_dh_play(room, seat, num_worlds)
 
 
 def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
     if DH_BOT_VERSION == "v1":
         return _ai_dh_trade_v1(room, seat)
+    if DH_BOT_VERSION == "v4":
+        import dh_ai_v4
+        return dh_ai_v4.ai_dh_trade(room, seat)
     import dh_ai_v2
     return dh_ai_v2.ai_dh_trade(room, seat)
 
@@ -1792,16 +1806,19 @@ def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
 def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
     if DH_BOT_VERSION == "v1":
         return _ai_dh_expose_v1(room, seat)
+    if DH_BOT_VERSION == "v4":
+        import dh_ai_v4
+        return dh_ai_v4.ai_dh_expose(room, seat)
     import dh_ai_v2
     return dh_ai_v2.ai_dh_expose(room, seat)
 
 
-# Keep Shengji AIs coexisting (v1, v2, v5, v6, v8); default to v8 (shengji_ai_v8).
-# Set SHENGJI_BOT_VERSION=v1, v2, v5, or v6 to switch to earlier implementations.
-SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v8").strip().lower()
+# Keep Shengji AIs coexisting (v1, v2, v5, v6, v8, v9, v10, net); default to net (shengji_ai_net), the strongest: v10's search with a network.
+# Set SHENGJI_BOT_VERSION=v10 for shengji_ai_v10, the strongest without a network, v9 for the previous default, or v1, v2, v5, v6, v8 for earlier implementations.
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "net").strip().lower()
 if SHENGJI_BOT_VERSION == "v2":
     import shengji_bot as _sj
-elif SHENGJI_BOT_VERSION == "v8":
+elif SHENGJI_BOT_VERSION in ("v8", "v9", "v10", "net"):
     import shengji_ai_v8 as _sj
 elif SHENGJI_BOT_VERSION == "v6":
     import shengji_ai_v6 as _sj
@@ -1810,11 +1827,19 @@ elif SHENGJI_BOT_VERSION == "v5":
 elif SHENGJI_BOT_VERSION == "v1":
     import shengji_ai as _sj
 else:
-    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, v6, or v8")
+    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, v6, v8, v9, v10, or net")
 
 ai_sj_call = _sj.ai_sj_call
 ai_sj_bury = _sj.ai_sj_bury
 ai_sj_play = _sj.ai_sj_play
+if SHENGJI_BOT_VERSION == "v9":
+    from shengji_ai_v9 import ai_sj_play
+elif SHENGJI_BOT_VERSION == "v10":
+    from shengji_ai_v10 import ai_sj_play
+elif SHENGJI_BOT_VERSION == "net":
+    def ai_sj_play(room, seat, time_budget_s=2.2, max_iters=None):
+        import shengji_ai_net  # its loader needs this module, so not at the top
+        return shengji_ai_net.ai_sj_play(room, seat, time_budget_s, max_iters)
 clone_sj_view_for_ai = _sj.clone_sj_view_for_ai
 decode_partner_signals = _sj.decode_partner_signals
 _sj_lead_candidates = _sj._sj_lead_candidates

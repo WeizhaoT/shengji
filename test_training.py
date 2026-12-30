@@ -4,11 +4,14 @@ import math
 import random
 import tempfile
 import unittest
+import argparse
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 import advanced_ai
+import dh_plays
 import shengji_ai
 import vector_encoder as ve
 from shengji_bot import belief
@@ -212,6 +215,21 @@ class TestNetwork(unittest.TestCase):
             for step in ("trade", "expose") if game == "dh" else ("call", "bury"):
                 self.assertIsNot(getattr(type(blend), step), getattr(env.Agent, step))
 
+    def test_blend_without_the_network_is_the_ai(self):
+        """The search drops weak plays early. Comparing their scores with the others afterwards once cost the sj networks 0.1-0.2 levels."""
+        auto = env.make_agent("auto")
+        for wide, module in (("0", "shengji_ai_v8"), ("1", "shengji_ai_v9"), ("v10", "shengji_ai_v10")):
+            blend = env.make_agent(f"blend:{self.path['sj']}?w=0&belief=0&iters=120&wide={wide}")
+            plain, room = env.make_agent(f"module:{module}?iters=120"), env.new_room("sj", 35)
+            self.assertTrue(env.prepare(room, [auto] * 4))
+            turn = 0
+            while room.phase.value == "PLAYING":
+                s, turn = room.current_turn, turn + 1
+                if turn % 5 == 0:
+                    self.assertEqual(sorted(blend.play(room, s)), sorted(plain.play(room, s)))
+                env.submit(room, s, auto.play(room, s))
+            self.assertGreater(turn, 40)
+
     def test_blend_sees_no_hidden_card(self):
         for game, budget in (("dh", "worlds=8"), ("sj", "iters=16")):
             room, auto = env.new_room(game, 33), env.make_agent("auto")
@@ -342,12 +360,46 @@ class TestScoredSearch(unittest.TestCase):
             while room.phase.value == "PLAYING":
                 s = room.current_turn
                 ids, found = search(room, s, worlds=8, iters=16)
-                self.assertEqual(sorted(ids), sorted(plain.play(room, s)))
+                with mock.patch.object(advanced_ai, "_dh_distinct_legal_plays", dh_plays.legal_plays):  # labels compare every legal play
+                    self.assertEqual(sorted(ids), sorted(plain.play(room, s)))
                 if found and game == "dh":
                     self.assertEqual(sorted(c.card_id for c in max(found, key=lambda x: x[1])[0]), sorted(ids))
                 n += len(found) > 1
                 env.submit(room, s, auto.play(room, s))
             self.assertGreater(n, 5)
+
+    def test_prior_shifts_the_results(self):
+        """A bonus moves the score of its play by exactly that much, and a large one decides."""
+        from training.scored_search import ScoredSearch
+        search, auto, room = ScoredSearch("sj", "v10"), env.make_agent("auto"), env.new_room("sj", 6)
+        self.assertTrue(env.prepare(room, [auto] * 4))
+        for _ in range(40):
+            s, name = room.current_turn, lambda p: sorted(c.alias for c in p)
+            _, plain = search(room, s, iters=20, race=False)  # five deals: before any play can be dropped
+            if len(plain) > 1 and len(room.seats[s].hand) > 3:
+                liked = name(min(plain, key=lambda x: x[1])[0])
+                bonus = lambda plays: [20.0 * (name(p) == liked) for p in plays]
+                ids, moved = search(room, s, iters=20, race=False, prior=bonus)
+                self.assertEqual(sorted(c.alias for c in room.seats[s].hand if c.card_id in ids), liked)
+                for (p, x), (q, y) in zip(plain, moved):
+                    self.assertEqual(name(p), name(q))
+                    self.assertAlmostEqual(y - x, 20.0 * (name(p) == liked), places=6)
+            env.submit(room, s, auto.play(room, s))
+
+    def test_prior_worth_some_deals_fades(self):
+        """An opinion worth 30 deals moves the average of n deals by 30/n of its size."""
+        from training.scored_search import ScoredSearch
+        search, auto, room = ScoredSearch("sj", "v10"), env.make_agent("auto"), env.new_room("sj", 6)
+        self.assertTrue(env.prepare(room, [auto] * 4))
+        while len(search.plays(room, room.current_turn)) < 4:
+            env.submit(room, room.current_turn, auto.play(room, room.current_turn))
+        s, name = room.current_turn, lambda p: sorted(c.alias for c in p)
+        likes = lambda plays: [float(i % 2) for i, _ in enumerate(plays)]
+        for n in (3, 5):  # with four plays or more, 4 * n iterations are n deals
+            _, plain = search(room, s, iters=4 * n, race=False)
+            _, moved = search(room, s, iters=4 * n, race=False, prior=likes, prior_deals=30)
+            best = max(moved, key=lambda x: x[1])
+            self.assertAlmostEqual(best[1] - next(x for p, x in plain if name(p) == name(best[0])), 30 / n, places=6)
 
     def test_search_labels(self):
         for game in env.GAMES:
@@ -366,6 +418,16 @@ class TestTieBreak(unittest.TestCase):
 
 
 class MonitorTest(unittest.TestCase):
+    def test_running_evaluation_shows_its_deals(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = monitor.State(argparse.Namespace(live=None, runs=[], data=[], results=[d]))
+            argv = "python -m training.evaluate --game dh --a fast --b auto --deals 10".split() + ["--out", d + "/x.json"]
+            evaluate.report(d + "/x.json", 4, 10)
+            t = state.task("本机", 60, argv, [], {})
+            self.assertEqual((t["done"], t["total"], t["limit"]), (4, 10, 150))
+            evaluate.report(d + "/x.json", 10, 10)
+            self.assertNotIn("done", state.task("本机", 60, argv, [], {}))
+
     def test_ranking_links_agents_through_common_opponents(self):
         def match(margin):
             return {"deals": {i: margin + (-1) ** i for i in range(50)}, "points": [(0.0, 50)], "ms": {n: 1.0 for n in "abcxy"}}

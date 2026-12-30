@@ -1,6 +1,21 @@
 {
   "dh": {
     "best": {
+      "file": "models/dh_playout_net_v4.npz",
+      "sha256": "caabaff43ec560fbdc33fbe65f65ba4c4353f324c70c3ff43331cc4d291eeb84",
+      "result": "+28.6 ± 13.4 points per frame against dh_ai_v3 playing with the same new network (400 new dev deals, all 6 seatings, 2026-12-30); +130.9 ± 21.5 against previous (200 other new dev deals)"
+    },
+    "human": {
+      "file": "models/dh_human_net.npz",
+      "sha256": "bc98f0c78c33e7a1a5720765122b95d7326e3b9162481ed3b1f934244cc8e63e",
+      "result": "part of best: how likely a person is to make each play, from recorded games"
+    },
+    "v3": {
+      "file": "models/dh_playout_net.npz",
+      "sha256": "c2e3ae31035133c67d06e3d3f8cca15679a89a7f32ea462913eee8bae7b2156c",
+      "result": "+63.8 ± 16.6 points per frame against previous (200 new dev deals, all 6 seatings, 2026-12-29)"
+    },
+    "previous": {
       "file": "models/dh_net.npz",
       "sha256": "6b7a6f3d6b3fa128c05a8761b774dc84b00a8629f0c3f5f6abcc1cc674a14e75",
       "result": "+48.4 ± 10.0 points per frame against classic (400 new dev deals, all 6 seatings, 2026-12-29)"
@@ -11,12 +26,15 @@
   },
   "sj": {
     "best": {
-      "file": "models/sj_net.npz",
-      "sha256": "2844c0d84b1a08b9d71af8d142abfb4dc92b3e408c027cc8db2ba6cbfd62ffa4",
-      "result": "+0.044 ± 0.022 levels per hand against classic (500 new dev deals, both seatings, 0.15 s per play)"
+      "file": "models/sj_net_v10.npz",
+      "sha256": "dbbb160b45e803b6e9d5682650094402756dc8277f80721e855345b88ad376e7",
+      "result": "+0.117 ± 0.028 levels per hand against classic (300 new dev deals, both seatings, 1 s per play, 2026-12-30); +0.127 ± 0.030 at 0.15 s (300 other new dev deals)"
     },
     "classic": {
-      "result": "+0.070 ± 0.024 levels per hand against the fixed baseline `current` (400 new dev deals, 0.6 s per play)"
+      "result": "+0.063 ± 0.029 levels per hand against previous (300 new dev deals, both seatings, 0.35 s per play on an Apple M4, 2026-12-30)"
+    },
+    "previous": {
+      "result": "+0.107 ± 0.028 levels per hand against shengji_ai_v8 (300 new dev deals, both seatings, 0.6 s per play; no measurable difference at 0.15 s)"
     }
   }
 }

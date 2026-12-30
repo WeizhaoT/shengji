@@ -5,7 +5,8 @@
     ids = ai.play(room, seat)           # card ids for room.submit_play(seat, ids)
 
 load(game)             network + search, the strongest. Needs numpy, not torch.
-load(game, "classic")  search only, what the game server plays. The standard library is enough.
+load(game, "classic")  search only. The standard library is enough.
+The game server plays with the same AIs (Shengji: 2.2 s per play at most), see AGENTS.md.
 
 Both have the same methods, each returning card ids and reading only what `seat` may know:
     play(room, seat)     both games
@@ -36,15 +37,12 @@ def catalog() -> dict:
 
 
 def load(game: str, kind: str = "best", **options):
-    """options: worlds=N (dh, sampled deals per play, default 300); sec=S (sj, seconds per play, default 0.15).
+    """options: worlds=N (dh, sampled deals per play, default 400 at most for best, 300 for classic); sec=S (sj, seconds per play, default 0.15).
 
-    More seconds make sj stronger; the server gives the classic AI about 2. The match results are for the defaults.
+    More seconds make sj stronger; the game server gives it about 2. models/models.json says for how long the AIs thought in the matches.
     """
-    from training.env import expand, make_agent
-    spec = expand(f"@{game}_{kind}")
-    if options:
-        spec += ("&" if "?" in spec else "?") + "&".join(f"{k}={v}" for k, v in options.items())
-    return make_agent(spec)
+    from training.env import make_agent
+    return make_agent(f"@{game}_{kind}?" + "&".join(f"{k}={v}" for k, v in options.items()))
 
 
 def check() -> bool:

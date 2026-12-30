@@ -49,7 +49,7 @@ def _worker(wid: int, a: argparse.Namespace) -> None:
     search = None
     if a.labels == "search":
         from .scored_search import ScoredSearch
-        search = ScoredSearch(a.game)
+        search = ScoredSearch(a.game, wide="v10")
     end, rows, shard, frames, decisions, n = time.time() + a.minutes * 60, [], 0, 0, 0, 0
     meta = {k: getattr(a, k) for k in ("game", "phase", "labels", "worlds", "decks", "actors", "rollout", "others", "eps", "actions", "seed")}
     out = Path(a.out)
@@ -74,7 +74,7 @@ def _worker(wid: int, a: argparse.Namespace) -> None:
             ids = agents[s].play(room, s)
             explore, record = rng.random() < a.eps, rng.random() < a.rate
             if explore or record:
-                cands = env.candidates(room, s)
+                cands = env.candidates(room, s, wide=search is not None and "v10")
                 if len(cands) > 1:
                     if explore:
                         ids = [c.card_id for c in rng.choice(cands)]

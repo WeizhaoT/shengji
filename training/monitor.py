@@ -10,7 +10,8 @@ commands are not listed; a run counts as active while its log keeps growing.
 --live DIR (optional) adds what this computer cannot see by itself:
   labels.json   {"run name": "text to show"}
   queue.json    ["next task", ...]
-  remote/*.json {"name", "seen" (unix time), "online", "note", "tasks": [[seconds, [argv...]]], "data": {folder: decisions}}
+  remote/*.json {"name", "seen" (unix time), "online", "note", "tasks": [[seconds, [argv...]]], "data": {folder: decisions},
+                 "progress": {"result.json.progress": [deals finished, deals]}}
 In an evaluation .json you may add "a_label" / "b_label" for a version that has changed since, and "ranked": false for a test that
 was used to choose settings: the winner of such a choice looks better than it is.
 The page only reads files, and only this computer can open it.
@@ -112,7 +113,7 @@ def short(spec: str) -> str:
 
 class State:
     def __init__(self, a: argparse.Namespace):
-        self.a, self.counts, self.slots = a, {}, {"dh": {}, "sj": {}}
+        self.a, self.counts, self.slots, self.labels = a, {}, {"dh": {}, "sj": {}}, {}
 
     def label(self, name: str) -> str:
         return self.labels.get(name, name)
@@ -179,7 +180,7 @@ class State:
         """The name of an AI in a result: "a_label" / "b_label" in the file (for a version that has changed since), or its spec."""
         spec = r[side]
         if spec.startswith("@"):
-            spec = read_json(HERE / "agents.json", {}).get(spec[1:], spec)
+            spec = read_json(HERE / "agents.json", {}).get(spec[1:].partition("?")[0], spec)
         return r.get(side + "_label") or self.label(short(spec))
 
     def results(self) -> List[dict]:
@@ -229,7 +230,17 @@ class State:
             t |= {"title": "生成数据（搜索打分）" if kind == "distill" else "生成数据（自对弈）", "limit": 60 * float(opt.get("minutes", 60))}
             t["detail"] = f"{opt.get('workers', '?')} 个进程" + (f"，已存盘 {n:,} 条" if n is not None else "")
         elif kind == "evaluate":
-            t |= {"title": "测试牌力", "detail": f"{self.label(short(opt.get('a', '?')))} 对 {self.label(short(opt.get('b', '?')))}，{opt.get('deals', '?')} 副牌"}
+            total = int(opt.get("deals", 400))
+            t |= {"title": "测试牌力", "detail": f"{self.side(opt, 'a')} 对 {self.side(opt, 'b')}，{total} 副牌"}
+            name, done = Path(opt.get("out", "?")).name + ".progress", None  # written by evaluate.py after every deal
+            if where != "本机":
+                done = (data.get(f"{where}|{name}") or [None])[0]
+            for f in [Path(root) / name for root in self.a.results] if where == "本机" else []:
+                if f.exists() and f.stat().st_mtime > time.time() - elapsed - 60:
+                    done = (read_json(f, None) or [0])[0]
+            if done is not None:
+                t |= {"done": done, "total": total, "detail": t["detail"] + f"，已打完 {done} 副，还剩 {total - done} 副",
+                      "limit": elapsed * total / done if done else None}
         else:
             t |= {"title": "计算等级分"}
         return t
@@ -252,6 +263,7 @@ class State:
             for folder, n in r.get("data", {}).items():
                 counts[f"{r['name']}|{folder}"] = n
                 data.append({"where": r["name"], "name": folder, "n": n})
+            counts |= {f"{r['name']}|{f}": n for f, n in r.get("progress", {}).items()}
             tasks += [self.task(r["name"], s + age, argv, runs, counts) for s, argv in r.get("tasks", [])]
         if os.name != "nt":  # Windows gives no command list, so there a growing log means "running"
             training = {t.get("run") for t in tasks if t}
