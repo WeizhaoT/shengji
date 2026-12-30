@@ -182,6 +182,13 @@
     testActionKey = prompt.key;
     const capturedKey = prompt.key;
 
+    if (["TRADE", "EXPOSE", "PLAY"].includes(prompt.kind)) {
+      // Ask at once: the server thinks while the delay runs, so the action takes max(delay, thinking time), not their sum.
+      const extra = prompt.kind === "PLAY" ? { turnSeq: state.turnSeq } : {};
+      sendAction("AI_SUGGEST", { mode: prompt.kind, delay: testConfig.latencyMs, ...extra });
+      return;
+    }
+
     testTimer = setTimeout(() => {
       testTimer = null;
       if (testActionKey !== capturedKey) return;
@@ -211,24 +218,6 @@
       if (prompt.kind === "READY") {
         if (currentButtonMode() !== "READY") return;
         sendAction("READY", {});
-        return;
-      }
-
-      if (prompt.kind === "TRADE") {
-        if (currentButtonMode() !== "TRADE") return;
-        sendAction("AI_SUGGEST", { mode: "TRADE" });
-        return;
-      }
-
-      if (prompt.kind === "EXPOSE") {
-        if (currentButtonMode() !== "EXPOSE") return;
-        sendAction("AI_SUGGEST", { mode: "EXPOSE" });
-        return;
-      }
-
-      if (prompt.kind === "PLAY") {
-        if (currentButtonMode() !== "PLAY") return;
-        sendAction("AI_SUGGEST", { mode: "PLAY", turnSeq: state.turnSeq });
       }
     }, testConfig.latencyMs);
   }

@@ -750,6 +750,7 @@
 
     ws.onclose = () => {
       cancelAutoFollowAll();
+      lastAutoKey = ""; // an answer still on its way is lost: ask again after reconnecting
       connBanner.textContent = tr("reconnecting");
       connBanner.classList.remove("hidden");
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -1834,6 +1835,12 @@
     const me = state.yourSeat;
     let key = "";
     let fn = null;
+    let delay = testLatency;
+    // Ask at once: the server thinks while the delay runs, so the action takes max(delay, thinking time), not their sum.
+    const ask = (mode, extra = {}) => {
+      delay = 0;
+      return () => sendMsg({ type: "AI_SUGGEST", mode, frameId: state.frameId, delay: testLatency, ...extra });
+    };
 
     if (me === null || me === undefined) {
       let target = null;
@@ -1862,17 +1869,18 @@
         const defs = getCallButtonDefinitions(me);
         if (defs.some((d) => d.opt !== null)) {
           key = `dealcall-${state.frameId}-${state.callStrength}-${(state.myHand || []).length}`;
+          delay = Math.min(testLatency, 450); // here it only limits how often the AI is asked
           fn = () => sendMsg({ type: "AI_SUGGEST", mode: "CALL", frameId: state.frameId });
         }
       } else if (state.phase === "CALLING" && meInfo && !meInfo.passedCall) {
         key = `call-${state.frameId}-${state.callStrength}-${me}`;
-        fn = () => sendMsg({ type: "AI_SUGGEST", mode: "CALL", frameId: state.frameId });
+        fn = ask("CALL");
       } else if (state.phase === "BURYING" && state.dealer === me) {
         key = `bury-${state.frameId}`;
-        fn = () => sendMsg({ type: "AI_SUGGEST", mode: "BURY", frameId: state.frameId });
+        fn = ask("BURY");
       } else if (state.phase === "PLAYING" && state.currentTurn === me) {
         key = `play-${state.frameId}-${state.turnSeq}`;
-        fn = () => sendMsg({ type: "AI_SUGGEST", mode: "PLAY", frameId: state.frameId, turnSeq: state.turnSeq });
+        fn = ask("PLAY", { turnSeq: state.turnSeq });
       }
     }
 
@@ -1890,14 +1898,18 @@
     }
 
     if (fn && key !== lastAutoKey) {
-      pendingTestKey = key;
-      const delayMs = state.phase === "DEALING" ? Math.min(testLatency, 450) : testLatency;
-      testTimer = setTimeout(() => {
+      const act = () => {
         testTimer = null;
         pendingTestKey = "";
         lastAutoKey = key;
         fn();
-      }, delayMs);
+      };
+      if (delay === 0) {
+        act();
+        return;
+      }
+      pendingTestKey = key;
+      testTimer = setTimeout(act, delay);
     }
   }
 

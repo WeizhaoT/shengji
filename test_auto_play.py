@@ -134,6 +134,27 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             await self.manager._turn_timeout_worker(room.frame_epoch, room.turn_seq, seat, 0)
         self.assertLess(len(room.seats[seat].hand), cards)
 
+    async def test_an_ai_seat_takes_the_longer_of_delay_and_thinking(self):
+        manager, room = self.manager, self.manager.room
+        seat = room.current_turn
+        for think, delay in ((0.3, 0.3), (0.1, 0.4), (0.4, 0.1)):
+            def slow(view, seat, *_):
+                time.sleep(think)
+                return [1]
+
+            answered = asyncio.Event()
+
+            async def send_json(conn_id, message):
+                if message["type"] == "AI_ACTION":
+                    answered.set()
+
+            with patch.object(server, "ai_dh_play", slow), patch.object(manager, "_send_json", send_json):
+                start = time.perf_counter()
+                await manager.handle_message(self.connections[seat], json.dumps(
+                    {"type": "AI_SUGGEST", "mode": "PLAY", "frameId": room.frame_id, "turnSeq": room.turn_seq, "delay": 1000 * delay}))
+                await asyncio.wait_for(answered.wait(), 3)
+            self.assertAlmostEqual(time.perf_counter() - start, max(think, delay), delta=0.09)
+
     async def test_the_test_button_still_asks_the_ai(self):
         with patch.object(server, "ai_dh_play", return_value=[1]) as ai:
             self.assertEqual(self.manager._snapshot_search(0)(), [1])

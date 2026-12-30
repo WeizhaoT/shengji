@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import time
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -116,6 +117,53 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         await self.manager._ai_search_suggest_task(
             self.connections[0], 0, room.frame_id, room.turn_seq, search)
         self.assertTrue(self.messages[0].empty())
+
+    async def timed(self, think, delay, request):
+        """Seconds until seat 0 gets the AI's answer when the AI thinks for `think` s and the page asks for `delay` s."""
+        def slow(view, seat, *_):
+            time.sleep(think)
+            return [c.card_id for c in self.room.seats[seat].hand][:1]
+
+        with patch.object(server, "ai_sj_play", slow), patch.object(server, "ai_sj_bury", slow):
+            start = time.perf_counter()
+            await self.send(0, "AI_SUGGEST", turnSeq=self.room.turn_seq, delay=1000 * delay, **request)
+            answer = await asyncio.wait_for(self.messages[0].get(), 5)
+        self.assertEqual(answer["mode"], request["mode"])
+        return time.perf_counter() - start
+
+    async def test_an_action_takes_the_longer_of_delay_and_thinking(self):
+        self.set_up_play()
+        for mode, phase in (("PLAY", SPhase.PLAYING), ("BURY", SPhase.BURYING)):
+            self.room.phase = phase
+            for think, delay in ((0.3, 0.3), (0.1, 0.4), (0.4, 0.1), (0.2, 0)):
+                self.assertAlmostEqual(await self.timed(think, delay, {"mode": mode}), max(think, delay), delta=0.09)
+
+    async def test_a_pass_waits_too_and_calls_do_not_add_up(self):
+        room = self.room
+        room.trump_rank, room.phase, room.config.ai_call_delay = "2", SPhase.CALLING, 0.3
+        for ids, delay, want in (([], 0.2, 0.2), ([], 0, 0), ([0, 1], 0.1, 0.3), ([0, 1], 0.4, 0.4)):
+            room.seats[0].hand = [SCard(i, "2C") for i in range(2)]
+            with patch.object(server, "ai_sj_call", return_value=ids):
+                self.assertAlmostEqual(await self.timed(0, delay, {"mode": "CALL"}), want, delta=0.09)
+
+    async def test_auto_play_thinks_while_its_delay_runs(self):
+        self.set_up_play()
+        self.room.seats[0].auto_play, self.room.config.auto_play_delay = True, 0.3
+
+        def slow(view, seat, *_):
+            time.sleep(0.3)
+            return [0]
+
+        with patch.object(server, "ai_sj_play", slow):
+            start = time.perf_counter()
+            self.manager._on_turn_ready()
+            await asyncio.wait_for(self.manager._auto_play_task, 2)
+        self.assertEqual(self.room.current_turn, 1)
+        self.assertAlmostEqual(time.perf_counter() - start, 0.3, delta=0.09)
+
+    async def test_strange_delays_are_harmless(self):
+        for given, want in ((None, 0), ("5", 0), (-3, 0), (float("nan"), 0), (250, 0.25), (1e12, 60)):
+            self.assertEqual(self.manager._requested_wait({"delay": given}), want)
 
     async def test_auto_play_finishes_broadcast_on_slow_socket(self):
         self.set_up_play()

@@ -201,10 +201,10 @@ class BaseConnectionManager:
         self._auto_play_task = None
 
     def _snapshot_search(self, seat: int, mode: str = "PLAY") -> Callable[[], List[int]]:
-        """The AI's search (PLAY; dh also TRADE and EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
+        """The AI's search (PLAY; sj also BURY, dh also TRADE and EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
         if self.game_type == "shengji":
             view = clone_sj_view_for_ai(self.room, seat)
-            return lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET)
+            return (lambda: ai_sj_bury(view, seat)) if mode == "BURY" else lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET)
         view = copy.deepcopy(self.room)
         return lambda: {"PLAY": ai_dh_play, "TRADE": ai_dh_trade, "EXPOSE": ai_dh_expose}[mode](view, seat)
 
@@ -223,8 +223,9 @@ class BaseConnectionManager:
         req_tseq: int,
         search: Callable[[], List[int]],
         mode: str = "PLAY",
+        wait: float = 0.0,
     ) -> None:
-        ids = await asyncio.to_thread(search)
+        ids = await self._think(search, wait)
         async with self._get_lock():
             if conn_id not in self.sockets:
                 return
@@ -235,6 +236,7 @@ class BaseConnectionManager:
                 return
             phase = self.room.phase.value
             if not (phase == "PLAYING" and self.room.current_turn == seat if mode == "PLAY"
+                    else phase == "BURYING" and self.room.dealer == seat if mode == "BURY"
                     else phase == "TRADING" and info.trade_out is None if mode == "TRADE"
                     else phase == "EXHIBITING" and not info.has_shown):
                 return
@@ -254,9 +256,19 @@ class BaseConnectionManager:
             view = clone_sj_view_for_ai(self.room, seat)
             if mode == "CALL":
                 return ai_sj_call(view, seat)
-            if mode == "BURY":
-                return ai_sj_bury(view, seat)
         return []
+
+    @staticmethod
+    async def _think(search: Callable[[], List[int]], wait: float) -> List[int]:
+        """Run the search in a thread and return its answer after `wait` seconds, or when it is done if that takes longer: never the sum."""
+        ids, _ = await asyncio.gather(asyncio.to_thread(search), asyncio.sleep(wait))
+        return ids
+
+    @staticmethod
+    def _requested_wait(msg: Dict[str, Any]) -> float:
+        """Seconds that an AI_SUGGEST wants the answer to take at least, thinking included ("delay" in ms)."""
+        delay = msg.get("delay")
+        return min(max(delay, 0), 60000) / 1000.0 if isinstance(delay, (int, float)) and delay == delay else 0.0
 
     def _on_turn_ready(self) -> None:
         """Schedule auto-play (托管), 0.5s last-card auto-play, or turn timeout countdown."""
@@ -347,17 +359,19 @@ class BaseConnectionManager:
             await self.broadcast_sync()
 
     async def _auto_bury_worker(self, epoch: int, seat: int, delay: float) -> None:
-        try:
-            await asyncio.sleep(delay)
-        except asyncio.CancelledError:
-            return
-        async with self._get_lock():
-            if self.room.frame_epoch != epoch or self.room.phase != SPhase.BURYING or self.room.dealer != seat:
-                return
+        def due() -> bool:
             info = self.room.seats[seat]
-            if info is None or not (info.auto_play or info.auto_play_once):
+            return (self.room.frame_epoch == epoch and self.room.phase == SPhase.BURYING and self.room.dealer == seat
+                    and info is not None and (info.auto_play or info.auto_play_once))
+
+        async with self._get_lock():
+            if not due():
                 return
-            ids = self._compute_ai_suggestion(seat, "BURY")
+            search = self._snapshot_search(seat, "BURY")
+        ids = await self._think(search, delay)
+        async with self._get_lock():
+            if not due():
+                return
             ok, err = self.room.submit_bury(seat, ids, frame_id=self.room.frame_id, action_id=f"auto-bury-{epoch}")
             if not ok:
                 return
@@ -367,37 +381,18 @@ class BaseConnectionManager:
             await self.broadcast_event({"type": "BURIED", "dealer": seat}, include_sync=True)
 
     async def _auto_play_turn_worker(self, epoch: int, turn_seq: int, seat: int, delay: float, reason: str) -> None:
-        try:
-            await asyncio.sleep(delay)
-        except asyncio.CancelledError:
-            return
-        async with self._get_lock():
-            phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
-            if (
-                self.room.frame_epoch != epoch
-                or phase_val != "PLAYING"
-                or self.room.turn_seq != turn_seq
-                or self.room.current_turn != seat
-            ):
-                return
+        def due() -> bool:
             info = self.room.seats[seat]
-            if info is None or not (info.auto_play or info.auto_play_once):
+            return (self.room.frame_epoch == epoch and self.room.phase.value == "PLAYING" and self.room.turn_seq == turn_seq
+                    and self.room.current_turn == seat and info is not None and (info.auto_play or info.auto_play_once))
+
+        async with self._get_lock():
+            if not due():
                 return
             search = self._absent_player(seat)
-        ids = await asyncio.to_thread(search)
+        ids = await self._think(search, delay)
         async with self._get_lock():
-            phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
-            if (
-                self.room.frame_epoch != epoch
-                or phase_val != "PLAYING"
-                or self.room.turn_seq != turn_seq
-                or self.room.current_turn != seat
-            ):
-                return
-            info = self.room.seats[seat]
-            if info is None or not (info.auto_play or info.auto_play_once):
-                return
-            if ids:
+            if due() and ids:
                 await self._execute_auto_play_locked(seat, turn_seq, ids, reason)
 
     async def _turn_timeout_worker(self, epoch: int, turn_seq: int, seat: int, timeout: float) -> None:
@@ -756,7 +751,7 @@ class ConnectionManager(BaseConnectionManager):
                         return
                     search = self._snapshot_search(seat, mode)
                     asyncio.create_task(self._ai_search_suggest_task(
-                        conn_id, seat, self.room.frame_id, self.room.turn_seq, search, mode))
+                        conn_id, seat, self.room.frame_id, self.room.turn_seq, search, mode, self._requested_wait(msg)))
                     return
                 ids = self._compute_ai_suggestion(seat, mode)
                 await self._send_json(
@@ -1023,7 +1018,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
         play_logger: Optional[_PlayLogger] = None,
     ) -> None:
         super().__init__(ShengjiRoom(config), disconnect_grace_seconds, log_callback, play_logger)
-        # seat -> (frame_id, strength, suit, task)
+        # seat -> (frame_id, strength, suit, task, conn_id)
         self._pending_ai_calls: Dict[int, tuple] = {}
 
     def _cancel_pending_ai_calls(self) -> None:
@@ -1221,20 +1216,21 @@ class ShengjiConnectionManager(BaseConnectionManager):
                     return
                 if mode == "PLAY" and turn_seq is not None and turn_seq != self.room.turn_seq:
                     return
-                if mode == "PLAY":
-                    if self.room.phase != SPhase.PLAYING or self.room.current_turn != seat:
+                wait = self._requested_wait(msg)
+                if mode in ("PLAY", "BURY"):
+                    turn = self.room.current_turn if mode == "PLAY" else self.room.dealer
+                    if self.room.phase != (SPhase.PLAYING if mode == "PLAY" else SPhase.BURYING) or turn != seat:
                         return
-                    req_fid = self.room.frame_id
-                    req_tseq = self.room.turn_seq
-                    search = self._snapshot_search(seat)
-                    asyncio.create_task(self._ai_search_suggest_task(conn_id, seat, req_fid, req_tseq, search))
+                    search = self._snapshot_search(seat, mode)
+                    asyncio.create_task(self._ai_search_suggest_task(
+                        conn_id, seat, self.room.frame_id, self.room.turn_seq, search, mode, wait))
                     return
                 if mode == "CALL":
                     req_fid = self.room.frame_id
                     req_epoch = self.room.frame_epoch
                     ids = self._compute_ai_suggestion(seat, mode)
-                    delay = float(getattr(self.room.config, "ai_call_delay", 2.0))
-                    if not ids or delay <= 0:
+                    delay = max(wait, float(getattr(self.room.config, "ai_call_delay", 2.0)) if ids else 0.0)
+                    if delay <= 0:
                         await self._send_json(
                             conn_id,
                             {
@@ -1246,22 +1242,22 @@ class ShengjiConnectionManager(BaseConnectionManager):
                             },
                         )
                         return
-                    meta = self._sj_call_meta(seat, ids)
+                    meta = self._sj_call_meta(seat, ids) if ids else (-1, None)  # a pass gives way to any call
                     if meta is None:
                         return
                     strength, suit = meta
                     existing = self._pending_ai_calls.get(seat)
                     if existing is not None:
-                        ex_fid, ex_str, ex_suit, ex_task = existing
+                        ex_fid, ex_str, ex_suit, ex_task, ex_conn = existing
                         if ex_task is not None and not ex_task.done() and ex_fid == req_fid:
                             # Keep existing timer if it is already at equal/higher strength
-                            if ex_str >= strength:
+                            if ex_str >= strength and ex_conn == conn_id:
                                 return
                             ex_task.cancel()
                     task = asyncio.create_task(
                         self._sj_ai_call_suggest_task(conn_id, seat, req_fid, req_epoch, list(ids), delay)
                     )
-                    self._pending_ai_calls[seat] = (req_fid, strength, suit, task)
+                    self._pending_ai_calls[seat] = (req_fid, strength, suit, task, conn_id)
                     return
                 ids = self._compute_ai_suggestion(seat, mode)
                 await self._send_json(
@@ -1423,7 +1419,8 @@ class ShengjiConnectionManager(BaseConnectionManager):
         delay: float,
     ) -> None:
         try:
-            self.log(f"Seat {seat} AI decided to call {card_ids} — waiting {delay:.1f}s before executing")
+            if card_ids:
+                self.log(f"Seat {seat} AI decided to call {card_ids} — waiting {delay:.1f}s before executing")
             await asyncio.sleep(delay)
         except asyncio.CancelledError:
             return
