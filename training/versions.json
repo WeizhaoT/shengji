@@ -1,0 +1,61 @@
+{
+  "dh": {
+    "unit": "分/局",
+    "versions": [
+      {"name": "v1", "env": "v1", "specs": ["current"], "kind": "传统", "date": "12-28", "status": "12-29 之前的默认",
+       "what": "起点。每步把看不见的牌随机补全 48 次，用手写规则打完，选平均分最高的出法。"},
+      {"name": "v2", "env": "v2", "after": "v1", "specs": ["module:dh_ai_v2"], "kind": "传统", "date": "12-29", "status": "12-29 当过默认；现在是固定基准",
+       "what": "每步模拟 300 副（原来 48 副），重新调过手写规则；换牌也改用模拟来选。"},
+      {"name": "v2＋网络", "env": "net", "after": "v2", "specs": ["blend:models/dh_net.npz?w=0.5", "module:dh_ai_net"], "kind": "深度学习", "date": "12-29", "status": "12-29 至 12-30 的默认",
+       "what": "一个大网络也给每种出法打分，和 v2 的模拟各占一半。"},
+      {"name": "v3", "env": "v3", "after": "v2＋网络", "specs": ["module:dh_ai_v3"], "kind": "深度学习", "date": "12-29", "status": "12-29 短暂当过默认，因错招换下",
+       "what": "模拟时四家都由一个小网络出牌，不再用手写规则。"},
+      {"name": "v4", "env": "v4", "after": "v3", "specs": ["module:dh_ai_v4", "module:dh_ai_v4?worlds=400"], "kind": "深度学习", "date": "12-30", "now": true,
+       "what": "小网络用完整的候选出法重新训练；换牌、亮牌也由它推演；再按经验规律和真人习惯纠正错招。"}
+    ],
+    "matches": [
+      {"a": "v2（旧换牌）", "b": "v1", "margin": 65.0, "se": 11.3, "deals": 300},
+      {"a": "v2", "b": "v2（旧换牌）", "margin": 44.4, "se": 14.8, "deals": 300},
+      {"a": "v2", "b": "v1", "margin": 153.4, "se": 32.5, "deals": 60},
+      {"a": "v2＋网络", "b": "v1", "margin": 215.3, "se": 32.8, "deals": 60},
+      {"a": "v2＋网络", "b": "v2", "margin": 48.4, "se": 10.0, "deals": 400},
+      {"a": "v3", "b": "v2＋网络", "margin": 63.8, "se": 16.6, "deals": 200},
+      {"a": "v3（换上新网络）", "b": "v2＋网络", "margin": 132.1, "se": 17.3, "deals": 200},
+      {"a": "v4", "b": "v3（换上新网络）", "margin": 28.6, "se": 13.4, "deals": 400},
+      {"a": "v4", "b": "v2＋网络", "margin": 130.9, "se": 21.5, "deals": 200},
+      {"a": "v4", "b": "v1", "margin": 276.4, "se": 29.0, "deals": 80}
+    ]
+  },
+  "sj": {
+    "unit": "级/局",
+    "versions": [
+      {"name": "v6", "env": "v6", "specs": ["current", "module:shengji_ai_v6"], "kind": "传统", "date": "12-26", "status": "12-29 之前的默认",
+       "what": "起点。每步限时模拟看不见的牌，用手写规则打完，选平均升级最多的出法。"},
+      {"name": "v8", "env": "v8", "after": "v6", "specs": ["module:shengji_ai_v8"], "kind": "传统", "date": "12-29", "status": "12-29 当过默认",
+       "what": "手写规则重新调过，更主动：多考虑毙牌，更愿意接队友的牌权；不再甩会被压住的牌。"},
+      {"name": "v8＋网络", "after": "v8", "specs": ["blend:models/sj_net.npz?w=0.5"], "kind": "深度学习", "date": "12-29", "status": "没当过默认",
+       "what": "网络给每种出法打分，并帮忙猜各家的暗牌。"},
+      {"name": "v9", "env": "v9", "after": "v8", "specs": ["module:shengji_ai_v9"], "kind": "传统", "date": "12-29", "status": "12-29 至 12-30 的默认",
+       "what": "补全以前漏掉的出法，让模拟把合理的出法都比较一遍。"},
+      {"name": "v10", "env": "v10", "after": "v9", "specs": ["module:shengji_ai_v10"], "kind": "传统", "date": "12-30", "status": "没当过默认；现在最强的传统版",
+       "what": "模拟时四家换上一套更强的手写打法。"},
+      {"name": "v10＋网络", "env": "net", "after": "v10", "specs": ["module:shengji_ai_net", "blend:models/sj_net_v10.npz?deals=30&wide=v10"], "kind": "深度学习", "date": "12-30", "now": true,
+       "what": "网络改为向 v10 的模拟结果学习（第 4 代）；它的意见相当于 30 副模拟牌，并帮忙猜暗牌。"}
+    ],
+    "matches": [
+      {"a": "v8", "b": "v6", "margin": 0.070, "se": 0.024, "deals": 400, "sec": 0.6},
+      {"a": "v6", "b": "v8＋网络", "margin": -0.227, "se": 0.026, "deals": 300, "sec": 0.15},
+      {"a": "v8", "b": "v8＋网络", "margin": -0.058, "se": 0.028, "deals": 300, "sec": 0.15},
+      {"a": "v8＋网络", "b": "v8", "margin": 0.044, "se": 0.022, "deals": 500, "sec": 0.15},
+      {"a": "v6", "b": "v8＋网络（另一个网络）", "margin": -0.198, "se": 0.028, "deals": 300, "sec": 0.15},
+      {"a": "v8", "b": "v8＋网络（另一个网络）", "margin": -0.030, "se": 0.028, "deals": 300, "sec": 0.15},
+      {"a": "v8＋网络（另一个网络）", "b": "v8", "margin": 0.048, "se": 0.022, "deals": 500, "sec": 0.15},
+      {"a": "v9", "b": "v8", "margin": 0.107, "se": 0.028, "deals": 300, "sec": 0.6},
+      {"a": "v10", "b": "v9", "margin": 0.063, "se": 0.029, "deals": 300, "sec": 0.35},
+      {"a": "v10", "b": "v8＋网络", "margin": 0.142, "se": 0.036, "deals": 200, "sec": 0.35},
+      {"a": "v10＋网络", "b": "v10", "margin": 0.117, "se": 0.028, "deals": 300, "sec": 1.0},
+      {"a": "v10＋网络", "b": "v10", "margin": 0.127, "se": 0.030, "deals": 300, "sec": 0.15},
+      {"a": "v10＋网络", "b": "v6", "margin": 0.342, "se": 0.050, "deals": 120, "sec": 0.6}
+    ]
+  }
+}

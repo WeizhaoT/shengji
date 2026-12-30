@@ -38,6 +38,17 @@ section { background: var(--card); border: 1px solid var(--grid); border-radius:
 ol { margin: 0; padding-left: 20px; }
 .champion { font-size: 20px; font-weight: 600; line-height: 1.35; }
 .verdict { margin: 2px 0 12px; }
+.path td:nth-child(1) { white-space: nowrap; }
+.path td:nth-child(2) { min-width: 240px; }
+.path td:nth-child(3) { white-space: nowrap; }
+.path td:nth-child(4) { width: 30%; min-width: 230px; }
+.gain { display: grid; grid-template-columns: 1fr 104px; gap: 10px; align-items: center; }
+.gain span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gain i { display: block; height: 14px; min-width: 2px; background: var(--axis); border-radius: 0 4px 4px 0; }
+.top .gain i { background: var(--accent); }
+details { margin-top: 12px; }
+summary { cursor: pointer; font-size: 14px; }
+details > * + * { margin-top: 8px; }
 tr.top td { font-weight: 600; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
@@ -60,10 +71,12 @@ select { font: inherit; color: inherit; background: var(--card); border: 1px sol
 <body>
 <main>
   <header><h1>训练监测</h1><span class="muted" id="status" role="status">正在读取…</span></header>
-  <div class="two">
-    <section><h2>当前最强：拱猪</h2><div id="best-dh"></div></section>
-    <section><h2>当前最强：升级</h2><div id="best-sj"></div></section>
-  </div>
+  <section><h2>拱猪 AI 的进化路径</h2><div id="path-dh"></div>
+    <details><summary>这些数字来自哪些对打</summary><div class="scroll" id="proof-dh"></div></details>
+    <details><summary>和所有试验模型一起排名</summary><div id="best-dh"></div></details></section>
+  <section><h2>升级 AI 的进化路径</h2><div id="path-sj"></div>
+    <details><summary>这些数字来自哪些对打</summary><div class="scroll" id="proof-sj"></div></details>
+    <details><summary>和所有试验模型一起排名</summary><div id="best-sj"></div></details></section>
   <section><h2>正在进行</h2><div id="tasks"></div></section>
   <section id="queueBox" hidden><h2>接下来</h2><ol id="queue"></ol></section>
   <div class="controls"><label for="metric">曲线显示</label>
@@ -124,21 +137,39 @@ function drawTasks() {
   $("queue").replaceChildren(...state.queue.map(q => el("li", { textContent: q })));
 }
 
+const signed = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d);
+
+function drawPath(game) {
+  const path = state.path[game], d = game === "dh" ? 0 : 2;
+  if (!path) return $("path-" + game).replaceChildren(el("p", { className: "muted", textContent: "还没有版本记录（training/versions.json）。" }));
+  const { versions, unit, matches } = path, first = versions[0], now = versions.find(v => v.now) ?? versions.at(-1);
+  const pm = g => `${signed(g.margin, d)} ± ${g.se.toFixed(d)}`, most = Math.max(...versions.map(v => v.total.margin), 1e-9);
+  const direct = matches.find(m => m.a === now.name && m.b === first.name), gain = g => `${game === "dh" ? "得" : "升"} ${g.margin.toFixed(d)} ± ${g.se.toFixed(d)} ${game === "dh" ? "分" : "级"}`;
+  const box = el("div", { className: "scroll path" });
+  table(box, ["版本", "改了什么", `这一步进步多少（${unit}）`, `累计比 ${first.name} 强多少（${unit}）`, "用在游戏里吗"], versions.map(v => [
+    el("div", {}, el("strong", { textContent: v.name }), el("div", { className: "muted", textContent: `${v.kind} · ${v.date}` })), v.what,
+    v.step ? el("div", {}, `比 ${v.after}：`, el("strong", { textContent: pm(v.step) }), el("div", { className: "muted", textContent: v.step.met ? `直接对打 ${v.step.met} 副牌` : "没直接对打，由共同对手推算" })) : "—",
+    v === first ? el("span", { className: "muted", textContent: "起点" }) : el("div", { className: "gain" }, el("div", {}, el("i", { style: `width:${Math.max(0, 100 * v.total.margin / most)}%` })), el("span", { textContent: pm(v.total) })),
+    v.now ? "现在用的就是它" : v.status]), []);
+  [...box.querySelectorAll("tbody tr")].forEach((tr, i) => { if (versions[i] === now) tr.className = "top"; });
+  $("path-" + game).replaceChildren(el("div", { className: "champion", textContent: `游戏现在用 ${now.name}（${now.kind}）` }),
+    el("div", { className: "muted verdict", textContent: (direct ? `和最早的 ${first.name} 直接对打 ${direct.deals} 副牌，每局多${gain(direct)}。` : `比最早的 ${first.name} 每局多${gain(now.total)}（推算）。`) + "下表从旧到新，“累计”把所有对打合起来推算。" }), box,
+    el("p", { className: "muted", textContent: "每副牌都换座位重打，双方拿到的牌一样。± 后面是一个标准误。" + (game === "sj" ? "升级比的是级数，每场对打双方每步用时相同。" : "") }));
+  table($("proof-" + game), ["A", "B", `A 比 B 强（${unit}）`, "牌数", ...(game === "sj" ? ["每步秒数"] : [])],
+    matches.map(m => [m.a, m.b, `${signed(m.margin, digits(game))} ± ${m.se.toFixed(digits(game))}`, m.deals, ...(game === "sj" ? [m.sec ?? ""] : [])]), [2, 3, 4]);
+}
+
 function drawBest(game) {
-  const { rows, anchor } = state.best[game], unit = game === "dh" ? "分/局" : "级/局", d = digits(game);
-  const num = v => (v > 0 ? "+" : "") + v.toFixed(d), pm = r => `${num(r.margin)} ± ${r.se.toFixed(d)}`;
-  const top = rows[0], ahead = top && top.margin > 0, sure = ahead && top.margin > 2 * top.se;
-  const best = ahead ? top.name : anchor;
-  const verdict = !top ? "还没有新模型和游戏现在的传统 AI 对打过。"
-    : ahead ? `比游戏现在的传统 AI 强 ${pm(top)} ${unit}${sure ? "" : "，领先还不能确定"}；每步 ${top.ms.toFixed(0)} 毫秒。`
-    : `没有模型超过它。最接近的是“${top.name}”：${pm(top)} ${unit}。`;
-  const list = [...rows.filter(r => r.margin > 0), { name: anchor, own: true }, ...rows.filter(r => r.margin <= 0)].slice(0, 8);
+  const { rows, anchor } = state.best[game], unit = game === "dh" ? "分/局" : "级/局", d = digits(game), now = state.path[game]?.versions.find(v => v.now)?.name;
+  if (!rows.length) return $("best-" + game).replaceChildren(el("p", { className: "muted", textContent: `还没有和 ${anchor} 连得上的对打。` }));
+  const pm = r => `${signed(r.margin, d)} ± ${r.se.toFixed(d)}`;
+  const list = [...rows.filter(r => r.margin > 0), { name: anchor, own: true }, ...rows.filter(r => r.margin <= 0)];
   const box = el("div", { className: "scroll" });
-  table(box, ["排名", "模型", `比传统 AI（${unit}）`, "牌数", "每步毫秒"], list.map((r, i) =>
+  table(box, ["排名", "模型", `比 ${anchor} 强多少（${unit}）`, "牌数", "每步毫秒"], list.map((r, i) =>
     [i + 1, r.name, r.own ? "基准" : pm(r) + (r.direct ? "" : " *"), r.own ? "" : r.deals, r.own ? "" : r.ms.toFixed(0)]), [2, 3, 4]);
-  box.querySelector("tbody tr").className = "top";
-  const note = list.some(r => !r.own && !r.direct) ? [el("p", { className: "muted", textContent: "* 没有直接对打，由共同对手推算。" })] : [];
-  $("best-" + game).replaceChildren(el("div", { className: "champion", textContent: best }), el("div", { className: "muted verdict", textContent: verdict }), box, ...note);
+  [...box.querySelectorAll("tbody tr")].forEach((tr, i) => { if (list[i].name === now) tr.className = "top"; });
+  const note = "加粗的是游戏现在用的版本。只用这台电脑上保存的对打结果，所以数字和上面略有不同。" + (list.some(r => !r.own && !r.direct) ? "带 * 的没有和基准直接对打，由共同对手推算。" : "");
+  $("best-" + game).replaceChildren(box, el("p", { className: "muted", textContent: note }));
 }
 
 function niceStep(span, n) {
@@ -187,13 +218,14 @@ function drawChart(game) {
 }
 
 function draw() {
-  drawTasks(); drawBest("dh"); drawBest("sj");
+  for (const g of ["dh", "sj"]) { drawPath(g); drawBest(g); }
+  drawTasks();
   for (const g of ["dh", "sj"]) if (!$("plot-" + g).matches(":hover")) drawChart(g);
-  table($("results"), ["完成时间", "游戏", "A", "B", "A 的优势", "误差（±1 标准误）", "得分差", "牌数", "A 每步毫秒"], state.results.map(r => {
+  table($("results"), ["完成时间", "游戏", "A", "B", "A 的优势", "误差（±1 标准误）", "得分差", "牌数", "每步限时", "A 每步毫秒"], state.results.map(r => {
     const sure = Math.abs(r.margin) > 2 * r.se;
     return [clock(r.time), GAME[r.game], r.a, r.b, el("strong", { className: sure ? (r.margin > 0 ? "good" : "bad") : "", textContent: (r.margin > 0 ? "+" : "") + r.margin.toFixed(digits(r.game)) + (sure ? "" : "（不确定）") }),
-      r.se.toFixed(digits(r.game)), r.points_margin == null ? "" : `${r.points_margin > 0 ? "+" : ""}${r.points_margin.toFixed(1)} ± ${r.points_se.toFixed(1)}`, r.deals, r.ms.toFixed(1)];
-  }), [4, 5, 6, 7, 8]);
+      r.se.toFixed(digits(r.game)), r.points_margin == null ? "" : `${r.points_margin > 0 ? "+" : ""}${r.points_margin.toFixed(1)} ± ${r.points_se.toFixed(1)}`, r.deals, r.sec ? `${r.sec} 秒` : "", r.ms.toFixed(1)];
+  }), [4, 5, 6, 7, 8, 9]);
   table($("runs"), ["模型", "游戏", "状态", "已训练", "最新解释率", "最好解释率", "最好时的预期增益"], [...state.runs].reverse().map(r =>
     [r.label, GAME[r.game], r.active ? "训练中" : "已结束", `${r.last[0].toFixed(1)} 分钟`, r.last[1].toFixed(2) + "%", r.best[1].toFixed(2) + "%", r.best[2].toFixed(digits(r.game))]), [3, 4, 5, 6]);
   table($("data"), ["位置", "文件夹", "决策数"], state.data.map(d => [d.where, d.name, d.n.toLocaleString()]), [2]);

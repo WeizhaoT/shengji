@@ -14,6 +14,8 @@ commands are not listed; a run counts as active while its log keeps growing.
                  "progress": {"result.json.progress": [deals finished, deals]}}
 In an evaluation .json you may add "a_label" / "b_label" for a version that has changed since, and "ranked": false for a test that
 was used to choose settings: the winner of such a choice looks better than it is.
+versions.json (next to this program, in git) is the history shown at the top: the versions of each game's AI, oldest first, and the
+matches between them. Add an entry and its matches when a version is finished, and move "now" when the game's default changes.
 The page only reads files, and only this computer can open it.
 """
 from __future__ import annotations
@@ -44,34 +46,63 @@ def read_json(path: Path, default):
         return default
 
 
-def rank(matches: Dict[tuple, dict], anchor: str) -> dict:
-    """matches: (a, b) -> {"deals": {seed: margin of a}, "points": [(margin, deals)], "ms": {name: ms}}."""
-    edges = [(a, b, m) for (a, b), m in matches.items() if len(m["deals"]) >= 40]
+def solve(edges: List[tuple], anchor: str) -> tuple:
+    """Least squares over matches (a, b, standard error).
+
+    Returns the names linked to the anchor, the covariance of their strengths above it, and the matrix that turns the margins of the
+    matches into those strengths.
+    """
     linked, grown = {anchor}, True
     while grown:
         new = {n for a, b, _ in edges for n in (a, b) if a in linked or b in linked}
         grown, linked = not new <= linked, linked | new
-    edges = [e for e in edges if e[0] in linked]
     names = sorted(linked - {anchor})
+    A, weight = np.zeros((len(edges), len(names))), np.zeros(len(edges))
+    for k, (a, b, se) in enumerate(edges):
+        if a in linked:
+            weight[k] = 1 / se ** 2
+            for n, sign in ((a, 1), (b, -1)):
+                if n != anchor:
+                    A[k, names.index(n)] = sign
+    cov = np.linalg.pinv(A.T * weight @ A)
+    return names, cov, cov @ A.T * weight
+
+
+def rank(matches: Dict[tuple, dict], anchor: str) -> dict:
+    """matches: (a, b) -> {"deals": {deal: margin of a}, "points": [(margin, deals)], "ms": {name: ms}}."""
+    edges = [(a, b, m, np.array(list(m["deals"].values()))) for (a, b), m in matches.items() if len(m["deals"]) >= 40]
+    names, cov, turn = solve([(a, b, max(float(x.std(ddof=1)) / len(x) ** 0.5, 1e-9)) for a, b, _, x in edges], anchor)
     if not names:
         return {"anchor": anchor, "rows": []}
-    A, y, points = np.zeros((len(edges), len(names))), np.zeros(len(edges)), np.zeros(len(edges))
-    for k, (a, b, m) in enumerate(edges):
-        x = np.array(list(m["deals"].values()))
-        se = max(float(x.std(ddof=1)) / len(x) ** 0.5, 1e-9)
-        for n, sign in ((a, 1), (b, -1)):
-            if n != anchor:
-                A[k, names.index(n)] = sign / se
-        y[k], points[k] = x.mean() / se, sum(p * n for p, n in m["points"]) / sum(n for _, n in m["points"]) / se
-    cov = np.linalg.pinv(A.T @ A)
-    margin, card_points = cov @ A.T @ y, cov @ A.T @ points
+    margin = turn @ [x.mean() for *_, x in edges]
+    card_points = turn @ [sum(p * n for p, n in m["points"]) / sum(n for _, n in m["points"]) for _, _, m, _ in edges]
     rows = []
     for i, n in enumerate(names):
-        mine = [(a, b, m) for a, b, m in edges if n in (a, b)]
+        mine = [(a, b, m) for a, b, m, _ in edges if n in (a, b)]
         rows.append({"name": n, "margin": float(margin[i]), "se": float(cov[i, i] ** 0.5), "points": float(card_points[i]),
                      "deals": sum(len(m["deals"]) for *_, m in mine), "direct": any(anchor in (a, b) for a, b, _ in mine), "ms": mine[-1][2]["ms"][n]})
     rows.sort(key=lambda r: (-round(r["margin"], 3), -r["points"]))
     return {"anchor": anchor, "rows": rows}
+
+
+def version_path(game: dict) -> dict:
+    """versions.json for one game, with what its matches say: how far each version is above the first one and above the one it grew from.
+
+    All matches count, so the steps add up; a step between versions that never met has "met" 0.
+    """
+    versions, matches = game["versions"], game["matches"]
+    names, cov, turn = solve([(m["a"], m["b"], m["se"]) for m in matches], versions[0]["name"])
+    strength = turn @ [m["margin"] for m in matches]
+
+    def above(name: str, other: str) -> dict:
+        x = np.array([(n == name) - (n == other) for n in names], float)
+        return {"margin": float(x @ strength), "se": float(x @ cov @ x) ** 0.5}
+
+    rows = [v | {"total": above(v["name"], versions[0]["name"])} for v in versions]
+    for v in rows:
+        if "after" in v:
+            v["step"] = above(v["name"], v["after"]) | {"met": sum(m["deals"] for m in matches if {m["a"], m["b"]} == {v["name"], v["after"]})}
+    return {"unit": game["unit"], "versions": rows, "matches": matches}
 
 
 def seconds(etime: str) -> int:
@@ -114,6 +145,7 @@ def short(spec: str) -> str:
 class State:
     def __init__(self, a: argparse.Namespace):
         self.a, self.counts, self.slots, self.labels = a, {}, {"dh": {}, "sj": {}}, {}
+        self.versions = read_json(HERE / "versions.json", {})
 
     def label(self, name: str) -> str:
         return self.labels.get(name, name)
@@ -177,11 +209,28 @@ class State:
         return rows
 
     def side(self, r: dict, side: str) -> str:
-        """The name of an AI in a result: "a_label" / "b_label" in the file (for a version that has changed since), or its spec."""
+        """The name of an AI in a result: "a_label" / "b_label" in the file (for a version that has changed since), its name in
+        versions.json, or its spec. The time per play is left out if both sides have the same."""
         spec = r[side]
         if spec.startswith("@"):
-            spec = read_json(HERE / "agents.json", {}).get(spec[1:].partition("?")[0], spec)
-        return r.get(side + "_label") or self.label(short(spec))
+            alias, _, options = spec[1:].partition("?")
+            base = read_json(HERE / "agents.json", {}).get(alias, spec)
+            spec = base + ("&" if "?" in base else "?") * bool(options) + options
+        if self.sec(r):
+            spec = re.sub(r"[?&]sec=[^&]*$", "", re.sub(r"(?<=[?&])sec=[^&]*&", "", spec))
+        known = {s: v["name"] for v in self.versions.get(r.get("game"), {}).get("versions", []) for s in v["specs"]}
+        head, option = (re.match(r"(.*?)(?:[?&]((?:sec|worlds)=[\d.]+))?$", spec)).groups()
+        name = known.get(spec) or known.get(head)
+        if name and spec not in known:
+            key, _, value = option.partition("=")
+            name += f"（每步最多 {int(value):,} 副）" if key == "worlds" else f"（每步 {value} 秒）"
+        return r.get(side + "_label") or name or self.label(short(spec))
+
+    @staticmethod
+    def sec(r: dict) -> Optional[float]:
+        """The time per play that a test gave to both sides."""
+        a, b = (re.search(r"[?&]sec=([\d.]+)", r[side]) for side in "ab")
+        return float(a[1]) if a and b and float(a[1]) == float(b[1]) else None
 
     def results(self) -> List[dict]:
         rows, self.matches = [], {"dh": {}, "sj": {}}
@@ -192,11 +241,11 @@ class State:
                     a, b = self.side(r, "a"), self.side(r, "b")
                     if a != b and r.get("ranked", True) and "auto" not in (r["a"], r["b"]):  # `auto` is too weak to compare the best with
                         m = self.matches[r["game"]].setdefault((a, b), {"deals": {}, "points": [], "ms": {}})
-                        m["deals"].update({d["seed"]: float(np.mean(d["margins"])) for d in r.get("per_deal", [])})  # a repeated deal counts once
+                        m["deals"].update({(self.sec(r), d["seed"]): float(np.mean(d["margins"])) for d in r.get("per_deal", [])})  # a repeated deal counts once
                         m["points"].append((r.get("points_margin") or 0.0, r["deals"]))
                         m["ms"] = {a: r["ms_a"]["mean"], b: r["ms_b"]["mean"]}
                     rows.append({k: r.get(k) for k in ("game", "deals", "margin", "se", "set", "illegal_a", "points_margin", "points_se")}
-                                | {"a": a, "b": b, "ms": r["ms_a"]["mean"], "time": f.stat().st_mtime})
+                                | {"a": a, "b": b, "sec": self.sec(r), "ms": r["ms_a"]["mean"], "time": f.stat().st_mtime})
         return sorted(rows, key=lambda r: -r["time"])
 
     def ranking(self) -> dict:
@@ -204,8 +253,7 @@ class State:
 
         AIs that never met the game's AI are compared through common opponents: least squares over all matches, as in ratings.py.
         """
-        saved = read_json(HERE / "agents.json", {})
-        return {game: rank(self.matches[game], self.label(short(saved.get(game + "_classic", "current")))) for game in ("dh", "sj")}
+        return {game: rank(self.matches[game], self.side({"game": game, "a": f"@{game}_classic", "b": ""}, "a")) for game in ("dh", "sj")}
 
     # ---- commands
     def task(self, where: str, elapsed: float, argv: List[str], runs: List[dict], data: Dict[str, int]) -> Optional[dict]:
@@ -231,7 +279,7 @@ class State:
             t["detail"] = f"{opt.get('workers', '?')} 个进程" + (f"，已存盘 {n:,} 条" if n is not None else "")
         elif kind == "evaluate":
             total = int(opt.get("deals", 400))
-            t |= {"title": "测试牌力", "detail": f"{self.side(opt, 'a')} 对 {self.side(opt, 'b')}，{total} 副牌"}
+            t |= {"title": "测试牌力", "detail": f"{self.side(opt, 'a')} 对 {self.side(opt, 'b')}，{total} 副牌" + (f"，每步 {self.sec(opt):g} 秒" if self.sec(opt) else "")}
             name, done = Path(opt.get("out", "?")).name + ".progress", None  # written by evaluate.py after every deal
             if where != "本机":
                 done = (data.get(f"{where}|{name}") or [None])[0]
@@ -247,6 +295,7 @@ class State:
 
     def snapshot(self) -> dict:
         live = Path(self.a.live) if self.a.live else None
+        self.versions = read_json(HERE / "versions.json", {})
         self.labels = read_json(live / "labels.json", {}) if live else {}
         runs, data = self.runs(), self.data()
         counts, tasks, remotes = {d.pop("path"): d["n"] for d in data}, [], []
@@ -274,7 +323,8 @@ class State:
                 tasks.append({"where": "本机", "game": r["game"], "title": "训练 " + r["label"], "elapsed": 60 * r["last"][0], "limit": None,
                               "detail": f"解释率 {r['last'][1]:.2f}%"})
         return {"now": time.time(), "tasks": [t for t in tasks if t], "queue": read_json(live / "queue.json", []) if live else [],
-                "remotes": remotes, "runs": runs, "data": data, "results": self.results(), "best": self.ranking()}
+                "remotes": remotes, "runs": runs, "data": data, "results": self.results(), "best": self.ranking(),
+                "path": {game: version_path(v) for game, v in self.versions.items()}}
 
 
 def main() -> None:

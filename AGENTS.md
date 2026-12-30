@@ -71,7 +71,7 @@ print(env.play_out(room, agents))    # 打到底，返回各座位的结果
 - 拱猪的推演小网络：`python -m training.playout_net --data 标签文件夹 --init models/dh_playout_net_v4.npz --out 新网络.npz`。
 - 从现有大网络接着训练：`--init models/dh_net.npz`（升级用 `models/sj_net_v10.npz`；`models/sj_net.npz` 是旧网络，只为重现旧结果保留）。
 - 对打：`python -m training.evaluate --game sj --a "blend:training/runs/新网络/best.npz?deals=30&wide=v10&sec=1" --b "@sj_best?sec=1" --deals 400`（拱猪：`--game dh`，网络后面写 `?w=0.5`）。新 AI 必须赢过 `@dh_best` / `@sj_best`，只赢旧版不算。升级先比级数，级数相同才比得分。
-- 要替换最强版本，须在**没用过的牌局**（换一个 `--offset`）上确认更强，再一起更新 `models/` 里的网络、`models/models.json` 的校验值和结果、`training/agents.json`，以及上面的表格。最后运行 `python -m unittest test_best_ai test_dh_ai_net test_dh_ai_v3 test_dh_ai_v4 test_shengji_ai_net`。
+- 要替换最强版本，须在**没用过的牌局**（换一个 `--offset`）上确认更强，再一起更新 `models/` 里的网络、`models/models.json` 的校验值和结果、`training/agents.json`、`training/versions.json`（监测页上的版本历史：加一个版本和它的对打结果；默认换了就移动 `now`），以及上面的表格。最后运行 `python -m unittest test_best_ai test_dh_ai_net test_dh_ai_v3 test_dh_ai_v4 test_shengji_ai_net`。
 - 搜索只会从候选列表里选牌。要改候选，拱猪改 `dh_plays.py`，升级改 `sj_plays.py`，然后运行 `python -m unittest test_dh_plays test_sj_plays`。
 - 不要改 `dh_ai_v2.py` 的打法：它是拱猪的固定基准。改进版请另建文件（`dh_ai_v3.py`、`dh_ai_v4.py` 就是这样来的）。
 - 不要修改 `ai_league/champions/`、`sj_league/champions/`，以及 `training/final_tests.jsonl` 的已有内容。

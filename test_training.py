@@ -2,6 +2,7 @@
 import json
 import math
 import random
+import re
 import tempfile
 import unittest
 import argparse
@@ -434,6 +435,32 @@ class MonitorTest(unittest.TestCase):
         found = monitor.rank({("b", "a"): match(10.0), ("c", "b"): match(5.0), ("x", "y"): match(99.0)}, "a")  # x and y met nobody else
         self.assertEqual([(r["name"], round(r["margin"], 6), r["direct"]) for r in found["rows"]], [("c", 15.0, False), ("b", 10.0, True)])
         self.assertAlmostEqual(found["rows"][0]["se"], 2 ** 0.5 * found["rows"][1]["se"])
+
+    def test_version_path_adds_up_the_steps(self):
+        match = lambda a, b, margin: {"a": a, "b": b, "margin": margin, "se": 3.0, "deals": 100}
+        path = monitor.version_path({"unit": "", "versions": [{"name": "1"}, {"name": "2", "after": "1"}, {"name": "3", "after": "2"}],
+                                     "matches": [match("2", "1", 10.0), match("x", "1", 25.0), match("3", "x", 5.0)]})["versions"]
+        self.assertEqual([round(v["total"]["margin"], 6) for v in path], [0, 10, 30])
+        self.assertEqual([(round(v["step"]["margin"], 6), v["step"]["met"]) for v in path[1:]], [(10, 100), (20, 0)])  # 3 never met 2
+        self.assertAlmostEqual(path[2]["step"]["se"], 3 * 3 ** 0.5)
+
+    def test_history_ends_with_the_ai_the_game_uses(self):
+        root = Path(monitor.__file__).resolve().parent.parent
+        source, best = (root / "advanced_ai.py").read_text(encoding="utf-8"), monitor.read_json(monitor.HERE / "agents.json", {})
+        for game, variable in (("dh", "DH_BOT_VERSION"), ("sj", "SHENGJI_BOT_VERSION")):
+            history = monitor.read_json(monitor.HERE / "versions.json", {})[game]
+            now, names = [v for v in history["versions"] if v.get("now")], [v["name"] for v in history["versions"]]
+            self.assertEqual([v["env"] for v in now], re.findall(variable + r'", "(\w+)"', source))
+            self.assertIn(best[game + "_best"], now[0]["specs"])
+            self.assertTrue(all(v["after"] in names[:i] for i, v in enumerate(history["versions"]) if i))
+            self.assertGreater(monitor.version_path(history)["versions"][names.index(now[0]["name"])]["total"]["margin"], 0)
+
+    def test_results_use_the_names_of_the_history(self):
+        state = monitor.State(argparse.Namespace(live=None, runs=[], data=[], results=[]))
+        name = lambda game, a, b="auto": state.side({"game": game, "a": a, "b": b}, "a")
+        self.assertEqual([name("dh", "@dh_best"), name("dh", "module:dh_ai_v4?worlds=1600"), name("dh", "current")], ["v4", "v4（每步最多 1,600 副）", "v1"])
+        self.assertEqual(name("sj", "@sj_best?sec=1", "@sj_classic?sec=1.0"), "v10＋网络")
+        self.assertEqual(name("sj", "@sj_classic?sec=1", "@sj_classic?sec=2"), "v10（每步 1 秒）")  # the time is the difference
 
 
 if __name__ == "__main__":
