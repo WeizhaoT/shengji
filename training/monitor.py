@@ -93,16 +93,20 @@ def rank(matches: Dict[tuple, dict], anchor: str) -> dict:
 def version_path(game: dict, table: Optional[dict] = None) -> dict:
     """versions.json for one game, with what its matches say: how far each version is above the first one and above the one it grew from.
 
-    With a table of `training.matrix` in which all of them met: their direct matches. Otherwise all matches count and the steps add up
-    ("estimated"), which real margins need not do; a step between versions that never met has "met" 0.
+    With a table of `training.matrix` that has every step: the direct matches; a total without "deals" was never played (new versions skip
+    the oldest ones) and follows from the whole table. Otherwise all matches count and the steps add up ("estimated"), which real margins
+    need not do; a step between versions that never met has "met" 0.
     """
     versions, matches = game["versions"], game["matches"]
     cells = {(c["a"], c["b"]): c for c in (table or {"cells": []})["cells"] if c["deals"] >= 20}
-    pairs = [(v["name"], w) for v in versions[1:] for w in (versions[0]["name"], v["after"])]
-    if all(p in cells for p in pairs):
-        rows = [dict(versions[0], total={"margin": 0.0, "se": 0.0})]
-        for v, total, step in zip(versions[1:], pairs[::2], pairs[1::2]):
-            rows.append(v | {"total": cells[total], "step": cells[step] | {"met": cells[step]["deals"]}})
+    if all((v["name"], v["after"]) in cells for v in versions[1:]):
+        rows, first = [dict(versions[0], total={"margin": 0.0, "se": 0.0})], versions[0]["name"]
+        names, cov, turn = solve([(a, b, c["se"]) for (a, b), c in cells.items()], first)
+        strength = turn @ [c["margin"] for c in cells.values()]
+        for v in versions[1:]:
+            i, step = names.index(v["name"]), cells[v["name"], v["after"]]
+            rows.append(v | {"total": cells.get((v["name"], first)) or {"margin": float(strength[i]), "se": float(cov[i, i]) ** 0.5},
+                             "step": step | {"met": step["deals"]}})
         return {"unit": game["unit"], "versions": rows, "matches": matches, "matrix": table, "estimated": False}
     names, cov, turn = solve([(m["a"], m["b"], m["se"]) for m in matches], versions[0]["name"])
     strength = turn @ [m["margin"] for m in matches]
@@ -320,7 +324,7 @@ class State:
                       "limit": elapsed * total / done if done else None}
         elif kind == "matrix":
             names = [v.partition("=")[0] for v in re.findall(r"--versions ((?:(?!--)\S+ ?)+)", text)[:1] for v in v.split()]
-            n = len(names or self.versions.get(t["game"], {}).get("versions", []))
+            n = len(names or matrix.newest(t["game"], self.versions.get(t["game"], {}).get("versions", []), int(opt["past"]) if "past" in opt else None))
             total = int(opt.get("deals", 100)) * n * (n - 1) // 2
             t |= {"title": "各版本两两对打", "detail": f"{n} 个版本，{n * (n - 1) // 2} 组，每组 {opt.get('deals', 100)} 副牌" + (f"，每步 {float(opt['sec']):g} 秒" if "sec" in opt else "")}
             name = f"{t['game']}_{opt.get('offset', 0)}.jsonl.progress"

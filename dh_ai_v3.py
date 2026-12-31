@@ -55,12 +55,22 @@ class PlayoutNet:
         with np.load(path) as f:
             w = {k: np.ascontiguousarray(f[k], np.float32) for k in f.files}
         names = ("a.weight", "a.bias", "b.weight", "b.bias", "E.weight", "P.weight")
-        n1, n2 = w["a.weight"].shape[0], w["b.weight"].shape[0]
+        n1, n2, second = w["a.weight"].shape[0], w["b.weight"].shape[0], None
+        if "c.weight" in w:  # a second part looks at every play by itself, see dh_playout_net.c
+            second = [w[k] for k in ("c.weight", "c.bias", "d.weight", "d.bias", "e.weight", "e.bias", "E.weight")]
+            n3, n4, faces = w["c.weight"].shape[0], w["d.weight"].shape[0], w["E.weight"].shape[1]
+            if [x.shape for x in second] != [(n3, 122 + n2 + faces), (n3,), (n4, n3), (n4,), (1, n4), (1,), (159, faces)]:
+                raise ValueError(f"{path} is not a playout network")
+            w["E.weight"] = w["P.weight"] = np.zeros((159, n2 + 1), np.float32)
         if [w[k].shape for k in names] != [(n1, 214), (n1,), (n2, n1), (n2,), (159, n2 + 1), (159, n2 + 1)]:
             raise ValueError(f"{path} is not a playout network")
         self.pointer = ctypes.c_void_p(KERNEL.net_new(n1, n2, *(w[k].ctypes.data_as(ctypes.c_void_p) for k in names)))
         if not self.pointer:
             raise MemoryError(f"cannot load {path}")
+        if second:
+            at = [x.ctypes.data_as(ctypes.c_void_p) for x in second]
+            if not KERNEL.net_second(self.pointer, n3, n4, faces, *at[:5], ctypes.c_float(second[5][0]), at[6]):
+                raise ValueError(f"{path} is too large")
 
     def __del__(self):
         if getattr(self, "pointer", None) and KERNEL is not None:

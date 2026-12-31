@@ -1,6 +1,11 @@
 {
   "dh": {
     "best": {
+      "file": "models/dh_playout_net_v5.npz",
+      "sha256": "3d663b8f27fbd8d7b9355467244440db050d7dc07ab78f62cb4e778077daaeb4",
+      "result": "+32.8 ± 14.1 points per frame against dh_ai_v4 (400 new dev deals, all 6 seatings, 2026-12-31); +199 ± 33 against previous (100 other new dev deals)"
+    },
+    "v4": {
       "file": "models/dh_playout_net_v4.npz",
       "sha256": "caabaff43ec560fbdc33fbe65f65ba4c4353f324c70c3ff43331cc4d291eeb84",
       "result": "+28.6 ± 13.4 points per frame against dh_ai_v3 playing with the same new network (400 new dev deals, all 6 seatings, 2026-12-30); +130.9 ± 21.5 against previous (200 other new dev deals)"

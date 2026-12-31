@@ -1,7 +1,8 @@
 {
   "dh_champion": "file:ai_league/champions/dh_000_v1/module_snapshot.py",
   "sj_current": "current?sec=0.15",
-  "dh_best": "module:dh_ai_v4",
+  "dh_best": "module:dh_ai_v5",
+  "dh_v4": "module:dh_ai_v4",
   "dh_v3": "module:dh_ai_v3",
   "dh_previous": "blend:models/dh_net.npz?w=0.5",
   "dh_classic": "module:dh_ai_v2",

@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import math
 import random
+import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -420,6 +421,9 @@ def _simulate_from_root_v8(
     return v5._eval_v5_terminal(def_score, threshold, step, i_am_defender)
 
 
+SEARCH = threading.local()  # .deals: how many deals the last search in this thread played out
+
+
 def _public_state(room: ShengjiRoom, t: sj_kernel.Trump):
     """What the fast policy looks at besides the hand: the trick, known voids, cards left, highest card left per suit."""
     trick = [(s, [t.index[c.alias] for c in cs]) for s, cs in room.current_trick]
@@ -480,6 +484,8 @@ def ai_sj_play(
     prior_deals: Optional[float] = None,
     bonus: Optional[Callable[[List[SCard]], float]] = None,
     on_deal: Optional[Callable[[List[int]], None]] = None,
+    least: float = 4,
+    latest: float = 0.0,
 ) -> List[int]:
     """Paired CRN + Statistical Paired-SE Racing + Fast Suit-Master Scan.
 
@@ -491,8 +497,10 @@ def ai_sj_play(
     like that many sampled deals, so it matters less and less; without, it is added to every result. Not used in the last three tricks.
     `bonus(play)`, in levels, is added to every result of a play, so that it decides between plays that are about as good.
     `on_deal(kitty)` is told the buried cards of every sampled deal (their numbers in the tables of the trump) before it is played.
+    `least` deals are played even if the time is over, on a busy computer, but none after the moment `latest` (as time.perf_counter() counts).
     """
-    deadline = time.perf_counter() + max(0.05, float(time_budget_s))
+    start, SEARCH.deals = time.perf_counter(), 0
+    deadline = start + max(0.05, float(time_budget_s))
     hand = room.seats[seat].hand
     if not hand:
         return []
@@ -609,7 +617,8 @@ def ai_sj_play(
     sqrt = math.sqrt
 
     while w_count < worlds_cap:
-        if w_count >= 4 and time.perf_counter() >= deadline:
+        end = deadline if w_count >= least else max(deadline, latest)
+        if w_count >= 4 and time.perf_counter() >= end:
             break
         if len(active) == 1 and w_count >= min_race_w:
             break
@@ -626,7 +635,7 @@ def ai_sj_play(
         aborted = False
         world_vals: List[Tuple[int, float]] = []
         for idx in active:
-            if w_count >= 4 and time.perf_counter() >= deadline:
+            if w_count >= 4 and time.perf_counter() >= end:
                 aborted = True
                 break
             sc = _simulate_from_root_v8(
@@ -675,6 +684,7 @@ def ai_sj_play(
                 new_active.append(idx)
             active = new_active
 
+    SEARCH.deals = w_count
     if w_count == 0:
         return fallback
     best_i = max(active, key=lambda i: sum_scores[i])

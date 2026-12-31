@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from advanced_ai import (
+    DH_BOT_VERSION,
     SHENGJI_BOT_VERSION,
     ai_dh_expose,
     ai_dh_play,
@@ -42,6 +43,7 @@ from advanced_ai import (
 from auto_play import autopilot_double_hearts
 from bot_table import BotTable
 from game_engine import DoubleHeartsRoom, GameConfig, GamePhase
+from shengji_ai_v8 import SEARCH as SJ_SEARCH
 from shengji_engine import ShengjiConfig, ShengjiRoom, SPhase, call_strength, level_to_laps
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -137,6 +139,7 @@ class BaseConnectionManager:
         self.conn_tokens: Dict[str, str] = {}
         self.token_conns: Dict[str, str] = {}
         self.conn_god: Dict[str, bool] = {}
+        self.thoughts: Dict[tuple, dict] = {}  # what the AI answered in this trick, for the log: see _noted
         self._frame_task: Optional[asyncio.Task] = None
         self._auto_play_task: Optional[asyncio.Task] = None
         self._turn_timer_task: Optional[asyncio.Task] = None
@@ -244,9 +247,35 @@ class BaseConnectionManager:
         """The AI's search (PLAY; sj also BURY, dh also TRADE and EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
         if self.game_type == "shengji":
             view = clone_sj_view_for_ai(self.room, seat)
-            return (lambda: ai_sj_bury(view, seat)) if mode == "BURY" else lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET)
+            if mode == "BURY":
+                return lambda: ai_sj_bury(view, seat)
+            return self._noted(seat, lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET))
         view = copy.deepcopy(self.room)
-        return lambda: {"PLAY": ai_dh_play, "TRADE": ai_dh_trade, "EXPOSE": ai_dh_expose}[mode](view, seat)
+        search = {"PLAY": ai_dh_play, "TRADE": ai_dh_trade, "EXPOSE": ai_dh_expose}[mode]
+        return self._noted(seat, lambda: search(view, seat)) if mode == "PLAY" else lambda: search(view, seat)
+
+    def _noted(self, seat: int, search: Callable[[], List[int]]) -> Callable[[], List[int]]:
+        """The search, which also notes how long it took and (sj) how many deals it played out: a strange play may come from a busy computer."""
+        key = (len(self.room.trick_history), seat)
+        alias = {c.card_id: c.alias for c in self.room.seats[seat].hand}
+
+        def run() -> List[int]:
+            start, SJ_SEARCH.deals = time.perf_counter(), 0
+            ids = search()
+            note = {"cards": sorted(alias.get(i, "?") for i in ids), "seconds": round(time.perf_counter() - start, 2)}
+            if self.game_type == "shengji":
+                note["deals"] = SJ_SEARCH.deals
+            self.thoughts[key] = note
+            return ids
+
+        return run
+
+    def _logged_plays(self, trick: dict) -> List[dict]:
+        """The plays of the trick just finished, each with what was noted if the AI was asked."""
+        now = len(self.room.trick_history) - 1
+        plays = [{**p, "ai": self.thoughts[now, p["seat"]]} if (now, p["seat"]) in self.thoughts else p for p in trick["plays"]]
+        self.thoughts.clear()
+        return plays
 
     def _absent_player(self, seat: int) -> Callable[[], List[int]]:
         """What to play for a seat on 托管 or out of time. DoubleHearts: simple rules, never the AI, so that being away costs points."""
@@ -882,7 +911,9 @@ class ConnectionManager(BaseConnectionManager):
                     await self.broadcast_sync()
                     epoch = self.room.frame_epoch
                     self._schedule_frame_task(self._after_showing_pause(epoch))
-                elif all_shown and self.room.phase == GamePhase.PLAYING:
+                elif all_shown and self.room.phase == GamePhase.PLAYING:  # nobody showed a card
+                    if aliases is not None:
+                        self._log_dh_frame_start()
                     self._on_turn_ready()
                     await self.broadcast_sync()
                 else:
@@ -961,6 +992,7 @@ class ConnectionManager(BaseConnectionManager):
                 "frameId": room.frame_id,
                 "frameNum": room.frame_num + 1,
                 "config": room.config.to_dict(),
+                "botVersion": self.bot_table.version if self.bot_table else DH_BOT_VERSION,
                 "seats": [
                     {
                         "seat": i,
@@ -995,7 +1027,7 @@ class ConnectionManager(BaseConnectionManager):
                         "trickIndex": len(self.room.trick_history),
                         "leader": trk["leader"],
                         "leadSuit": trk["leadSuit"],
-                        "plays": trk["plays"],
+                        "plays": self._logged_plays(trk),
                         "winner": res["winner"],
                         "assets": [c["alias"] for c in res.get("assets", [])],
                     },
@@ -1114,6 +1146,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 "frameId": room.frame_id,
                 "frameNum": room.frame_num + 1,
                 "config": room.config.to_dict(),
+                "botVersion": self.bot_table.version if self.bot_table else SHENGJI_BOT_VERSION,
                 "seats": [
                     {
                         "seat": i,
@@ -1609,7 +1642,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                         "trickIndex": len(self.room.trick_history),
                         "leader": trk["leader"],
                         "leadSuit": trk["leadSuit"],
-                        "plays": trk["plays"],
+                        "plays": self._logged_plays(trk),
                         "winner": res["winner"],
                         "points": res["points"],
                         "defenderScore": self.room.defender_score,

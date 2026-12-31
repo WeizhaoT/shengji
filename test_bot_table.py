@@ -5,11 +5,15 @@ import math
 import unittest
 from unittest.mock import patch
 
+import advanced_ai
+import dh_ai_v5
 import server
 import server_gui
+import shengji_ai_net
+import shengji_ai_v15
 from bot_table import Bot, BotTable, bot_names
-from game_engine import GameConfig
-from shengji_engine import ShengjiConfig
+from game_engine import DoubleHeartsRoom, GameConfig
+from shengji_engine import ShengjiConfig, ShengjiRoom
 
 QUICK = dict(deal_card_delay=0.001, last_card_auto_delay=0, auto_play_delay=0, last_round_delay=0.001, frame_end_delay=0)
 
@@ -39,8 +43,9 @@ class Page:
 
 class BotTableTest(unittest.IsolatedAsyncioTestCase):
     async def open(self, manager, between_frames=60.0):
-        self.manager, self.logged = manager, []
+        self.manager, self.logged, self.records = manager, [], []
         manager._log_callback = self.logged.append
+        manager.play_logger.record = lambda kind, record: self.records.append({"type": kind, **record})
         self.addAsyncCleanup(manager.shutdown)
         manager.bot_table = self.table = BotTable(manager, delay=0.001, between_frames=between_frames)
         self.seen_by_bots = []
@@ -89,6 +94,8 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
 
         await self.send("PAUSE", paused=True)
         self.assertTrue(self.page.synced["botTable"]["paused"])
+        version = advanced_ai.bot_version(room)
+        self.assertEqual(self.page.synced["botTable"]["versions"], [version] * 4)
         await self.stands_still()
         # A watcher can neither play nor take a seat.
         hands = [len(s.hand) for s in room.seats]
@@ -127,6 +134,18 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
         await self.send("NEXT")  # without waiting for the time between frames
         await self.until(lambda: self.moves() >= 1 and room.phase.value == "PLAYING", 30)
         self.assertEqual(len(self.page.synced["botTable"]["frames"]), 2)
+
+        # The log says which AI played, what it chose in how much time, and how many deals it looked at.
+        self.assertEqual([r["botVersion"] for r in self.records if r["type"] == "frame_start"], [version] * 2)
+        tricks = [r["plays"] for r in self.records if r["type"] == "trick"][:frame["steps"] // 4]
+        self.assertEqual(len(tricks), frame["steps"] // 4)
+        for plays in tricks[:-1]:  # the last cards play themselves
+            for play in plays:
+                self.assertGreaterEqual(play["ai"]["seconds"], 0)
+                if "deals" in play["ai"]:
+                    self.assertLessEqual(play["ai"]["deals"], 1)
+        asked = [play for plays in tricks for play in plays if "ai" in play]
+        self.assertGreater(sum(sorted(play["cards"]) == play["ai"]["cards"] for play in asked), 0.9 * len(asked))  # a throw can fail
 
         self.assertEqual([line for line in self.logged if "托管" in line], [])
         synced = [(seat, msg) for seat, msg in self.seen_by_bots if msg["type"] == "SYNC"]
@@ -178,6 +197,21 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(manager.held)
         self.assertNotIn("botTable", page.synced)
         self.assertEqual(page.replies, [])
+
+
+class VersionTest(unittest.TestCase):
+    def test_the_name_says_if_a_weaker_ai_steps_in(self):
+        dh, sj = DoubleHeartsRoom(GameConfig()), ShengjiRoom(ShengjiConfig())
+        with patch.multiple(advanced_ai, DH_BOT_VERSION="v5", SHENGJI_BOT_VERSION="v15"):
+            self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v5", "v15"))
+            with patch.object(dh_ai_v5, "NETS", None), patch.object(shengji_ai_net, "NET", None):
+                self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v4（v5 不可用）", "v15（缺大网络）"))
+            with patch.object(shengji_ai_v15, "KERNEL", None):
+                self.assertEqual(advanced_ai.bot_version(sj), "v15（缺编译器）")
+        with patch.multiple(advanced_ai, DH_BOT_VERSION="net", SHENGJI_BOT_VERSION="v15_classic"):
+            self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v2＋网络", "v15 传统"))
+            one_deck = DoubleHeartsRoom(GameConfig(num_decks=1))
+            self.assertEqual(advanced_ai.bot_version(one_deck), "v2（v2＋网络 不可用）")
 
 
 class ManagerPageTest(unittest.TestCase):

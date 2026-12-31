@@ -16,7 +16,8 @@ ids = ai.play(room, seat)            # 返回要出的 card_id，交给 room.sub
 
 | 游戏 | 种类 | 实现 | 在训练工具里的名字 | 对打结果（± 为一个标准误） |
 |---|---|---|---|---|
-| 拱猪 | **最强**（深度学习） | `dh_ai_v4.py`：推演、换牌、亮牌都由 `models/dh_playout_net_v4.npz` 决定，再按 `dh_experience.py` 的经验规律和真人习惯（`models/dh_human_net.npz`）修正 | `@dh_best` | 比 `@dh_previous` 每局多 **131 ± 21 分**（200 副）；比用同一推演网络的 v3 多 29 ± 13 分（400 副） |
+| 拱猪 | **最强**（深度学习） | `dh_ai_v5.py`：和 v4 一样，只是推演网络换成 `models/dh_playout_net_v5.npz`，它另外按每种出法的后果打分 | `@dh_best` | 比 v4 每局多 **33 ± 14 分**（400 副）；比 `@dh_previous` 多 **199 ± 33 分**（100 副） |
+| 拱猪 | v4（深度学习） | `dh_ai_v4.py`：推演、换牌、亮牌都由 `models/dh_playout_net_v4.npz` 决定，再按 `dh_experience.py` 的经验规律和真人习惯（`models/dh_human_net.npz`）修正 | `@dh_v4` | 比 `@dh_previous` 每局多 131 ± 21 分（200 副）；比用同一推演网络的 v3 多 29 ± 13 分（400 副） |
 | 拱猪 | v3（深度学习） | `dh_ai_v3.py`：推演时四家都由 `models/dh_playout_net.npz` 出牌 | `@dh_v3` | 比 `@dh_previous` 每局多 64 ± 17 分；换上 v4 的推演网络后多 132 ± 17 分 |
 | 拱猪 | 上一版默认（深度学习） | `dh_ai_net.py`：`models/dh_net.npz` + `dh_ai_v2.py` 的搜索 | `@dh_previous` | 比传统 AI 每局多 48 ± 10 分 |
 | 拱猪 | 传统 | `dh_ai_v2.py` | `@dh_classic` | 见 `models/models.json` |
@@ -31,7 +32,7 @@ ids = ai.play(room, seat)            # 返回要出的 card_id，交给 room.sub
 | 首墩之前 | `trade` 换牌，`expose` 亮牌 | `call` 叫主，`bury` 埋底 |
 | 出牌 | `play` | `play` |
 
-拱猪 v4 的换牌和亮牌也由网络推演决定；传统版和 `@dh_previous` 用 `dh_ai_v2.py` 的规则推演。升级的叫主和埋底，两种 AI 用的是同一套代码，大网络只管出牌和猜暗牌。选埋底平均要 1.7 秒、最长约 3 秒（苹果 M4）。
+拱猪 v5 的换牌和亮牌也由网络推演决定；传统版和 `@dh_previous` 用 `dh_ai_v2.py` 的规则推演。升级的叫主和埋底，两种 AI 用的是同一套代码，大网络只管出牌和猜暗牌。选埋底平均要 1.7 秒、最长约 3 秒（苹果 M4）。
 
 ### 安装和自检
 
@@ -46,12 +47,13 @@ python best_ai.py          # 核对网络文件，每种 AI 各打一副牌，�
 ### 使用时注意
 
 - `load` 一次后反复使用，不要每步都重新读网络。不同线程各用各的实例。
-- 每步耗时（苹果 M4 单核）：拱猪 v4 出牌平均 0.3 秒，最长约 2 秒，换牌约 2.3 秒，亮牌约 0.3 秒；传统版平均约 0.1 秒。升级默认每步最多 0.15 秒，给更多时间会更强：`best_ai.load("sj", sec=2)`。
+- 每步耗时（苹果 M4 单核）：拱猪 v5 出牌平均 0.35 秒，最长约 2 秒，换牌约 2.3 秒，亮牌约 0.3 秒；传统版平均约 0.1 秒。升级默认每步最多 0.15 秒，给更多时间会更强：`best_ai.load("sj", sec=2)`。电脑太忙、到时间还没模拟够（每秒时限不到 45 副）时，v15 会继续想，最多到时限的 3 倍。
 - 在服务器里要放进线程，并传入牌局的副本，做法见 `server.py` 的 `_snapshot_search`。
-- **游戏里实际用的**就是两种最强版：拱猪 [`dh_ai_v4.py`](dh_ai_v4.py)（2026-12-30 起），升级 [`shengji_ai_v15.py`](shengji_ai_v15.py)（2026-12-31 起，每步最多 2.2 秒）。缺 numpy、网络文件损坏、不是两副牌（拱猪还包括改过计分）时，自动改用较旧的版本。用环境变量换版本：`DH_BOT_VERSION=net`（上一版默认）、`v3`、`v2`（传统版）；`SHENGJI_BOT_VERSION=net`（上一版默认）、`v15_classic`（最强传统版）、`v10`、`v9`、`v8` 等。v3 不要设为默认：它的推演网络有盲点，例如会主动领 A♠ 收猪，2026-12-29 因此被用户换下。**换默认版本要先问用户。**
-- 几个 AI 可以在不同线程里同时用 `dh_ai_v4` 或 `shengji_ai_v15`：只共享只读的程序和权重。
+- **游戏里实际用的**就是两种最强版：拱猪 [`dh_ai_v5.py`](dh_ai_v5.py)（2026-12-31 起），升级 [`shengji_ai_v15.py`](shengji_ai_v15.py)（2026-12-31 起，每步最多 2.2 秒）。缺 numpy、网络文件损坏、不是两副牌（拱猪还包括改过计分）时，自动改用较旧的版本。用环境变量换版本：`DH_BOT_VERSION=v4`（上一版默认）、`net`、`v3`、`v2`（传统版）；`SHENGJI_BOT_VERSION=net`（上一版默认）、`v15_classic`（最强传统版）、`v10`、`v9`、`v8` 等。v3 不要设为默认：它的推演网络有盲点，例如会主动领 A♠ 收猪，2026-12-29 因此被用户换下。**换默认版本要先问用户。**
+- 几个 AI 可以在不同线程里同时用 `dh_ai_v5` 或 `shengji_ai_v15`：只共享只读的程序和权重。
 - **拱猪的托管不是 AI**：玩家托管或超时后，由 `auto_play.autopilot_double_hearts` 按固定规则从大到小出牌，故意不动脑，让不在场的玩家吃亏。不要改成调用 AI；AI 只用于界面上的「测试」。
-- **看四个 AI 对打**：在服务器管理页点「4-Bot 测试服」，或运行 `python server.py --game shengji --bots 1200`（拱猪用 `double_hearts`；1200 是每步至少几毫秒），再打开该端口的网页。网页只能观看：显示全部手牌，点头像换视角，可以暂停和回放每一手；没人看时牌局停住。bot 只收到自己座位的信息，见 `bot_table.py`。
+- **看四个 AI 对打**：在服务器管理页点「4-Bot 测试服」，或运行 `python server.py --game shengji --bots 1200`（拱猪用 `double_hearts`；1200 是每步至少几毫秒），再打开该端口的网页。网页只能观看：显示每个 bot 的 AI 版本（`advanced_ai.bot_version`；缺编译器或网络、改用较弱的 AI 时会注明）和全部手牌，点头像换视角，可以暂停和回放每一手；没人看时牌局停住。bot 只收到自己座位的信息，见 `bot_table.py`。
+- **查某一手为什么这样出**：`logs/*.jsonl` 里每局记下 AI 版本（`botVersion`），每手记下 AI 选的牌、用时和升级模拟的副数（`ai`）。副数很少说明当时电脑太忙，那一手不能代表 AI 的水平。
 - AI 只读取该座位有权看到的信息。不要把 `fast` 当对手或拿来出牌：它是搜索内部用的规则，会用到少量暗牌信息。
 - 完整的一局怎么跑：
 
@@ -69,11 +71,11 @@ print(env.play_out(room, agents))    # 打到底，返回各座位的结果
 
 先读 [`training/TRAINING_GUIDE.md`](training/TRAINING_GUIDE.md)，尤其是第 2 节：哪些方法已经试过、结果如何。
 
-- 拱猪的推演小网络：`python -m training.playout_net --data 标签文件夹 --init models/dh_playout_net_v4.npz --out 新网络.npz`。
+- 拱猪的推演小网络：`python -m training.dh_facts --data 标签文件夹 --init models/dh_playout_net_v5.npz --out 新网络.npz`（v4 及更早的网络用 `training.playout_net`）。
 - 升级的推演小网络：`python -m training.sj_nets --data 标签文件夹 --out sj_nets_weights.h`（先备份旧文件；换了权重，C 程序会自动重新编译）。标签要用最新一版 AI 的推演来打，旧标签训练不出更强的网络。
 - 从现有大网络接着训练：`--init models/dh_net.npz`（升级用 `models/sj_net_v10.npz`；`models/sj_net.npz` 是旧网络，只为重现旧结果保留）。
 - 对打：`python -m training.evaluate --game sj --a "module:新模块?sec=1.2" --b "@sj_best?sec=1.2" --deals 400`（拱猪：`--game dh`，不写 `sec`）。升级要试新的大网络，就把它放进 v15 的搜索：`--a "module:shengji_ai_v15?sec=1.2&net=training/runs/新网络/best.npz"`。新 AI 必须赢过 `@dh_best` / `@sj_best`，只赢旧版不算。升级先比级数，级数相同才比得分。
-- 要替换最强版本，须在**没用过的牌局**（换一个 `--offset`）上确认更强，再一起更新 `models/` 里的网络、`models/models.json` 的校验值和结果、`training/agents.json`、`training/versions.json`（监测页上的版本历史：加一个版本和它的对打结果；默认换了就移动 `now`），以及上面的表格。最后运行 `python -m unittest test_best_ai test_dh_ai_net test_dh_ai_v3 test_dh_ai_v4 test_shengji_ai_net test_shengji_ai_v12 test_shengji_ai_v13 test_shengji_ai_v14 test_shengji_ai_v15 test_training`。
+- 要替换最强版本，须在**没用过的牌局**（换一个 `--offset`）上确认更强，再一起更新 `models/` 里的网络、`models/models.json` 的校验值和结果、`training/agents.json`、`training/versions.json`（监测页上的版本历史：加一个版本和它的对打结果；默认换了就移动 `now`），以及上面的表格。最后运行 `python -m unittest test_best_ai test_dh_ai_net test_dh_ai_v3 test_dh_ai_v4 test_dh_ai_v5 test_shengji_ai_net test_shengji_ai_v12 test_shengji_ai_v13 test_shengji_ai_v14 test_shengji_ai_v15 test_training`。
 - 搜索只会从候选列表里选牌。要改候选，拱猪改 `dh_plays.py`，升级改 `sj_plays.py`，然后运行 `python -m unittest test_dh_plays test_sj_plays`。
-- 不要改 `dh_ai_v2.py` 的打法：它是拱猪的固定基准。改进版请另建文件（`dh_ai_v3.py`、`dh_ai_v4.py` 就是这样来的）。
+- 不要改 `dh_ai_v2.py` 的打法：它是拱猪的固定基准。改进版请另建文件（`dh_ai_v3.py`、`dh_ai_v4.py`、`dh_ai_v5.py` 就是这样来的）。
 - 不要修改 `ai_league/champions/`、`sj_league/champions/`，以及 `training/final_tests.jsonl` 的已有内容。

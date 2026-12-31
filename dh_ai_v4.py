@@ -12,6 +12,7 @@ Several AIs may think at the same time in different threads.
 from __future__ import annotations
 
 import ctypes
+import functools
 import logging
 import math
 import random
@@ -28,45 +29,47 @@ UNLIKELY = -6.0  # no play counts as less likely than this
 PASS_WORLDS = 300
 
 
-def _load():
-    """(playout network, human network), or None (with the reason in the log)."""
+def load(kind: str):
+    """(playout network, human network), or None (with the reason in the log). `kind`: the playout network's name in models/models.json."""
     if v3.KERNEL is None:
         return None
     try:
-        return tuple(v3.PlayoutNet(dh_ai_net.published_file("dh", k)) for k in ("best", "human"))
+        return tuple(v3.PlayoutNet(dh_ai_net.published_file("dh", k)) for k in (kind, "human"))
     except Exception as e:  # the game must start without the networks
-        logging.getLogger(__name__).warning("networks of dh_ai_v4 not available, dh_ai_v3 plays: %s: %s", type(e).__name__, e)
+        logging.getLogger(__name__).warning("DoubleHearts networks (%s) not available, an older version plays: %s: %s", kind, type(e).__name__, e)
         return None
 
 
-NETS = _load()
+NETS = load("v4")
 
 
-def _usable(room) -> bool:
-    return NETS is not None and dh_ai_net.trained_for(room.config)
+def usable(room, nets) -> bool:
+    return nets is not None and dh_ai_net.trained_for(room.config)
 
 
 # ---------------------------------------------------------------- playing
 
-def experience(room, seat: int, plays: list) -> List[float]:
+def experience(room, seat: int, plays: list, human) -> List[float]:
     """Points added to every result of each play: the chance that a person makes it, and broken rules."""
-    known = v3.network_scores(room, seat, NETS[1])
+    known = v3.network_scores(room, seat, human)
     top = max(known.values())
     total = top + math.log(sum(math.exp(x - top) for x in known.values()))
     chance = [max(known.get(v3.faces(map(v3._code, p)), -math.inf) - total, UNLIKELY) for p in plays]
     return [TAU * x - off for x, off in zip(chance, dh_experience.penalties(room, seat, plays))]
 
 
-def ai_dh_play(room, seat: int, num_worlds: Optional[int] = None) -> List[int]:
-    if not _usable(room):
+def ai_dh_play(room, seat: int, num_worlds: Optional[int] = None, nets=None) -> List[int]:
+    """`nets`: other networks, for a later version."""
+    nets = nets or NETS
+    if not usable(room, nets):
         return v3.ai_dh_play(room, seat, num_worlds)
-    plays, scores = v3.score_plays(dh_ai_net.view_for(room, seat), seat, num_worlds, net=NETS[0], prior=experience)
+    plays, scores = v3.score_plays(dh_ai_net.view_for(room, seat), seat, num_worlds, net=nets[0], prior=functools.partial(experience, human=nets[1]))
     return [c.card_id for c in plays[scores.index(max(scores))]]
 
 
 # ---------------------------------------------------------------- before the first trick
 
-def _whole_frame_scores(plans, t: v2.Table) -> List[float]:
+def _whole_frame_scores(plans, t: v2.Table, net) -> List[float]:
     """dh_ai_v2._whole_frame_scores with the network playing: the average result of each plan (a list of complete deals)."""
     rules, sums = (v3._Double * 5)(t.exp, t.get, t.scale, t.hearts, t.scored), (v3._Double * 16)()
     no_trick, opener, averages = (v3._Int * 8)(*([-1] * 8)), (v3._Int * 2)(v2.OPENER, -1), []
@@ -81,26 +84,28 @@ def _whole_frame_scores(plans, t: v2.Table) -> List[float]:
             by_leader.setdefault(holders[k % len(holders)], []).append(world)
         for leader, group in by_leader.items():
             out = (v3._Double * len(group))()
-            v3.KERNEL.rollouts(NETS[0].pointer, len(group), v3._hands(group), counts, sums, rules, leader, t.seat, leader, 1, 0,
+            v3.KERNEL.rollouts(net.pointer, len(group), v3._hands(group), counts, sums, rules, leader, t.seat, leader, 1, 0,
                                no_trick, opener, 0, out)
             total += sum(out)
         averages.append(total / len(worlds))
     return averages
 
 
-def ai_dh_expose(room, seat: int) -> List[int]:
+def ai_dh_expose(room, seat: int, nets=None) -> List[int]:
     """Card ids to expose; empty: nothing."""
-    if not _usable(room):
+    nets = nets or NETS
+    if not usable(room, nets):
         return v3.ai_dh_expose(room, seat)
-    options, scores = v2.score_exposures(room, seat, judge=_whole_frame_scores)
+    options, scores = v2.score_exposures(room, seat, judge=functools.partial(_whole_frame_scores, net=nets[0]))
     return [c.card_id for c in options[scores.index(max(scores))]]
 
 
-def ai_dh_trade(room, seat: int) -> List[int]:
+def ai_dh_trade(room, seat: int, nets=None) -> List[int]:
     """Ids of the three cards to pass. The fast rule of version 2 climbs from four different starts; the network judges the best 16."""
     hand, gap = room.seats[seat].hand, room.trade_gap
     start = v2.v1._ai_dh_trade_v1(room, seat)
-    if not _usable(room) or not gap or len(start) != 3:
+    nets = nets or NETS
+    if not usable(room, nets) or not gap or len(start) != 3:
         return v3.ai_dh_trade(room, seat)
     t, rng = v2.Table(room, seat), random.Random((room.frame_id * 1009) ^ (seat * 31) ^ 77)
     own = Counter(v3._code(c) for c in hand)
@@ -149,8 +154,9 @@ def ai_dh_trade(room, seat: int) -> List[int]:
     chosen = sorted(seen, key=seen.get, reverse=True)[:16]
     if rule not in chosen:
         chosen.append(rule)
-    first = judged(_whole_frame_scores, chosen, deals[:120])
-    final = judged(_whole_frame_scores, sorted(chosen, key=first.get, reverse=True)[:5], sample(PASS_WORLDS))  # fresh deals
+    network = functools.partial(_whole_frame_scores, net=nets[0])
+    first = judged(network, chosen, deals[:120])
+    final = judged(network, sorted(chosen, key=first.get, reverse=True)[:5], sample(PASS_WORLDS))  # fresh deals
     want, ids = Counter(max(final, key=final.get)), []
     for c in hand:
         if want[v3._code(c)]:

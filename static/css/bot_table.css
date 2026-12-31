@@ -142,6 +142,13 @@ button.main {
   color: #111827;
   font-size: 11px;
 }
+.hand-head .version {
+  padding: 0 5px;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  color: #93c5fd;
+  font-size: 11px;
+}
 .hand-head .count {
   margin-left: auto;
   color: #94a3b8;

@@ -14,6 +14,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from advanced_ai import bot_version
+
 NAMES_FILE = Path(__file__).parent / "static" / "js" / "bot_names.js"
 KEPT_FRAMES = 12  # how many frames can be replayed
 OVER = ("LOBBY", "READY_CHECK", "MATCH_OVER")
@@ -132,10 +134,12 @@ class BotTable:
         self.between_frames = between_frames  # seconds to look at the result
         self.paused = False
         self.bots: List[Bot] = []
+        self.version = ""  # of the AI, the same for all four
         self.frames: deque = deque(maxlen=KEPT_FRAMES)  # {"frameId", "frameNum", "steps": [state as JSON, ...]}
 
     async def open(self) -> None:
         self.manager.stop_clock()  # until somebody watches
+        self.version = await asyncio.to_thread(bot_version, self.manager.room)  # loads the AI, which can take a while
         names, avatars = random.sample(bot_names(), 4), random.sample(range(20), 4)
         for seat in range(4):
             bot = Bot(self, seat)
@@ -196,7 +200,7 @@ class BotTable:
         view = self.manager.room.snapshot_for_seat(None, reveal_all=True)
         self.record(view)
         frames = [{"frameId": f["frameId"], "frameNum": f["frameNum"], "steps": len(f["steps"])} for f in self.frames]
-        return {**view, "botTable": {"paused": self.paused, "frames": frames}}
+        return {**view, "botTable": {"paused": self.paused, "frames": frames, "versions": [self.version] * 4}}
 
     def record(self, view: Dict[str, Any]) -> None:
         """Keep the state after every move: step 0 is the start of play, step 4k the k-th trick once it is complete."""

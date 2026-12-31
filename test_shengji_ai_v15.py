@@ -17,6 +17,7 @@ import shengji_ai_v14 as v14
 import shengji_ai_v15 as v15
 import shengji_ai_v15_classic as classic
 import shengji_ai_v5 as v5
+import shengji_ai_v8 as v8
 import sj_bury
 import sj_kernel
 from test_shengji_ai_v14 import positions, state, weights
@@ -84,6 +85,13 @@ class V15Test(unittest.TestCase):
             alone = [play(j) for j in jobs]
             with ThreadPoolExecutor(6) as pool:
                 self.assertEqual(list(pool.map(play, jobs)), alone)
+
+    def test_a_busy_computer_gets_more_time_for_enough_deals(self):
+        room = positions(0.12)[0]
+        for patience, enough in ((1000, True), (0, False)):
+            with mock.patch.object(v15, "LEAST", 10000), mock.patch.object(v15, "PATIENCE", patience):
+                v15.ai_sj_play(room, room.current_turn, 0.05)  # too short for 500 deals
+            self.assertEqual(v8.SEARCH.deals >= 500, enough, v8.SEARCH.deals)
 
     def test_kitty_values_are_the_playouts_results(self):
         room, seat = burying(77100)

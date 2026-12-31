@@ -1,14 +1,13 @@
 """dh_ai_v4: experience shifts the search as intended, every decision is legal and reads no hidden card, AIs do not disturb each other."""
 import copy
+import functools
 import math
-import os
 import random
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import advanced_ai
-import best_ai
 import dh_ai_net
 import dh_ai_v3 as v3
 import dh_ai_v4 as v4
@@ -83,9 +82,9 @@ class DHV4Test(unittest.TestCase):
     def test_prior_only_shifts_the_results(self):
         for room, seat in self.positions[::5]:
             plays, plain = v3.score_plays(room, seat, 80, race=False, net=v4.NETS[0])
-            _, moved = v3.score_plays(room, seat, 80, race=False, net=v4.NETS[0], prior=v4.experience)
+            _, moved = v3.score_plays(room, seat, 80, race=False, net=v4.NETS[0], prior=functools.partial(v4.experience, human=v4.NETS[1]))
             if len(plays) > 1:
-                for x, y, e in zip(plain, moved, v4.experience(room, seat, plays)):
+                for x, y, e in zip(plain, moved, v4.experience(room, seat, plays, v4.NETS[1])):
                     self.assertAlmostEqual(y - x, e, places=6)
                     self.assertGreaterEqual(e, v4.TAU * v4.UNLIKELY - 200)
                     self.assertLessEqual(e, 0)
@@ -140,17 +139,11 @@ class DHV4Test(unittest.TestCase):
         self.assertTrue(env.prepare(room, [Agent()] * 4))
         self.assertIn("expose", found)
 
-    def test_best_ai_and_the_game_use_it(self):
-        if not os.getenv("DH_BOT_VERSION"):
-            self.assertEqual(advanced_ai.DH_BOT_VERSION, "v4")
-        agent = best_ai.load("dh", worlds=WORLDS)
-        for room, seat in self.positions[::4]:
-            want = v4.ai_dh_play(room, seat, WORLDS)
-            self.assertEqual(agent.play(room, seat), want)
-            with mock.patch.object(advanced_ai, "DH_BOT_VERSION", "v4"):
-                self.assertEqual(advanced_ai.ai_dh_play(room, seat, WORLDS), want)
+    def test_the_game_can_use_it(self):
         room = env.new_room("dh", 5)
         with mock.patch.object(advanced_ai, "DH_BOT_VERSION", "v4"):
+            for frame, seat in self.positions[::4]:
+                self.assertEqual(advanced_ai.ai_dh_play(frame, seat, WORLDS), v4.ai_dh_play(frame, seat, WORLDS))
             for name in ("ai_dh_trade", "ai_dh_expose"):
                 with mock.patch.object(v4, name, return_value=[name]):
                     self.assertEqual(getattr(advanced_ai, name)(room, 0), [name])
@@ -166,7 +159,7 @@ class DHV4Test(unittest.TestCase):
     def test_damaged_file_is_not_used(self):
         with mock.patch.object(dh_ai_net.hashlib, "sha256") as h, self.assertLogs("dh_ai_v4", "WARNING"):
             h.return_value.hexdigest.return_value = "0"
-            self.assertIsNone(v4._load())
+            self.assertIsNone(v4.load("v4"))
 
 
 if __name__ == "__main__":

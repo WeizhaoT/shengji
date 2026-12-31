@@ -46,12 +46,13 @@ window.BotTable = (function () {
     return f ? f.steps : 0;
   }
 
-  /** The state as the game page expects it for the seat we look from. */
+  /** The state as the game page expects it for the seat we look from. The names on the table say which AI plays there. */
   function seen() {
     const s = past ? past.view : live;
     const me = s.seats[seat];
     return {
       ...s,
+      seats: s.seats.map((info, i) => info && { ...info, name: `${info.name} ${live.botTable.versions[i]}` }),
       yourSeat: seat,
       myHand: me ? me.hand : [],
       myTradeSubmitted: Boolean(me && me.tradeSubmitted),
@@ -148,6 +149,7 @@ window.BotTable = (function () {
       head.appendChild(make("span", "dir", t.dirs[(i - seat + 4) % 4]));
       if (info.team !== undefined) head.appendChild(make("span", `team ${info.team ? "b" : "a"}`));
       head.appendChild(make("span", "", info.name));
+      head.appendChild(make("span", "version", live.botTable.versions[i]));
       if (s.dealer === i) head.appendChild(make("span", "tag", t.dealer));
       if (s.callSeat === i) head.appendChild(make("span", "tag", t.caller));
       head.appendChild(make("span", "count", t.count(info.hand.length)));

@@ -1770,20 +1770,19 @@ def _ai_dh_play_v1(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_
     return [c.card_id for c in best_action]
 
 
-# DoubleHearts AI: "v4" (default) is dh_ai_v4.py, the strongest: a search whose playouts use a small network, corrected by the experience
-# of people. DH_BOT_VERSION=net: dh_ai_net.py, a network beside the search, which passes and exposes like v2. v3: v4's predecessor, whose network has blind spots: seeing an ace of spades it often keeps the pig, so the AI leads the ace too
+# DoubleHearts AI: "v5" (default) is dh_ai_v5.py, the strongest: a search whose playouts use a small network, corrected by the experience
+# of people. DH_BOT_VERSION=v4: the same with an older network. net: dh_ai_net.py, a network beside the search, which passes and exposes like v2. v3: v4's predecessor, whose network has blind spots: seeing an ace of spades it often keeps the pig, so the AI leads the ace too
 # readily. v2: no network (dh_ai_v2.py); v1: the oldest.
-DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v4").strip().lower()
-if DH_BOT_VERSION not in ("v1", "v2", "net", "v3", "v4"):
-    raise ValueError("DH_BOT_VERSION must be v1, v2, net, v3 or v4")
+DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v5").strip().lower()
+if DH_BOT_VERSION not in ("v1", "v2", "net", "v3", "v4", "v5"):
+    raise ValueError("DH_BOT_VERSION must be v1, v2, net, v3, v4 or v5")
 
 
 def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = None, max_horizon: int = 26) -> List[int]:
     if DH_BOT_VERSION == "v1":
         return _ai_dh_play_v1(room, seat, num_worlds or 48, max_horizon)
-    if DH_BOT_VERSION == "v4":
-        import dh_ai_v4  # these modules import this one, so not at the top
-        return dh_ai_v4.ai_dh_play(room, seat, num_worlds)
+    if DH_BOT_VERSION in ("v4", "v5"):  # these modules import this one, so not at the top
+        return importlib.import_module("dh_ai_" + DH_BOT_VERSION).ai_dh_play(room, seat, num_worlds)
     if DH_BOT_VERSION == "v3":
         import dh_ai_v3
         return dh_ai_v3.ai_dh_play(room, seat, num_worlds)
@@ -1797,9 +1796,8 @@ def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = No
 def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
     if DH_BOT_VERSION == "v1":
         return _ai_dh_trade_v1(room, seat)
-    if DH_BOT_VERSION == "v4":
-        import dh_ai_v4
-        return dh_ai_v4.ai_dh_trade(room, seat)
+    if DH_BOT_VERSION in ("v4", "v5"):
+        return importlib.import_module("dh_ai_" + DH_BOT_VERSION).ai_dh_trade(room, seat)
     import dh_ai_v2
     return dh_ai_v2.ai_dh_trade(room, seat)
 
@@ -1807,9 +1805,8 @@ def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
 def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
     if DH_BOT_VERSION == "v1":
         return _ai_dh_expose_v1(room, seat)
-    if DH_BOT_VERSION == "v4":
-        import dh_ai_v4
-        return dh_ai_v4.ai_dh_expose(room, seat)
+    if DH_BOT_VERSION in ("v4", "v5"):
+        return importlib.import_module("dh_ai_" + DH_BOT_VERSION).ai_dh_expose(room, seat)
     import dh_ai_v2
     return dh_ai_v2.ai_dh_expose(room, seat)
 
@@ -1842,6 +1839,28 @@ if SHENGJI_BOT_VERSION in _SJ_SEARCH:  # imported when first used: the loader of
     def ai_sj_play(room, seat, time_budget_s=2.2, max_iters=None):
         return importlib.import_module(_SJ_SEARCH[SHENGJI_BOT_VERSION]).ai_sj_play(room, seat, time_budget_s, max_iters)
 clone_sj_view_for_ai = _sj.clone_sj_view_for_ai
+
+
+def bot_version(room) -> str:
+    """The AI that plays in this room, for people to read, by its name in training/versions.json. If a weaker one has to step in, it says so."""
+    if isinstance(room, DoubleHeartsRoom):
+        if DH_BOT_VERSION in ("v1", "v2"):
+            return DH_BOT_VERSION
+        import dh_ai_net, dh_ai_v3, dh_ai_v4, dh_ai_v5
+        nets = {"v5": dh_ai_v5.NETS, "v4": dh_ai_v4.NETS, "v3": dh_ai_v3.NET, "net": dh_ai_net.NET}
+        chain = list(nets)[list(nets).index(DH_BOT_VERSION):]
+        names = {"net": "v2＋网络"}
+        plays = next((v for v in chain if nets[v] is not None and dh_ai_net.trained_for(room.config)), "v2")
+        wanted = names.get(DH_BOT_VERSION, DH_BOT_VERSION)
+        return wanted if plays == DH_BOT_VERSION else f"{names.get(plays, plays)}（{wanted} 不可用）"
+    name = {"net": "v10＋网络", "v15_classic": "v15 传统"}.get(SHENGJI_BOT_VERSION, SHENGJI_BOT_VERSION)
+    if SHENGJI_BOT_VERSION.startswith("v15") and importlib.import_module("shengji_ai_v15").KERNEL is None:
+        return name + "（缺编译器）"
+    if SHENGJI_BOT_VERSION in ("v15", "net") and not importlib.import_module("shengji_ai_net").usable(room):
+        return name + "（缺大网络）"
+    return name
+
+
 decode_partner_signals = _sj.decode_partner_signals
 _sj_lead_candidates = _sj._sj_lead_candidates
 _sj_sample_worlds = _sj._sj_sample_worlds

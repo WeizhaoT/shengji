@@ -153,16 +153,16 @@ function drawPath(game) {
   if (!path) return $("path-" + game).replaceChildren(el("p", { className: "muted", textContent: "还没有版本记录（training/versions.json）。" }));
   const { versions, unit, matches, estimated } = path, first = versions[0], now = versions.find(v => v.now) ?? versions.at(-1);
   const pm = g => `${signed(g.margin, d)} ± ${g.se.toFixed(d)}`, most = Math.max(...versions.map(v => v.total.margin), 1e-9);
-  const direct = estimated ? matches.find(m => m.a === now.name && m.b === first.name) : now.total, gain = g => `${game === "dh" ? "得" : "升"} ${g.margin.toFixed(d)} ± ${g.se.toFixed(d)} ${game === "dh" ? "分" : "级"}`;
+  const direct = estimated || !now.total.deals ? matches.find(m => m.a === now.name && m.b === first.name) : now.total, guessed = !estimated && versions.some(v => v !== first && !v.total.deals), gain = g => `${game === "dh" ? "得" : "升"} ${g.margin.toFixed(d)} ± ${g.se.toFixed(d)} ${game === "dh" ? "分" : "级"}`;
   const box = el("div", { className: "scroll path" });
   table(box, ["版本", "改了什么", `这一步进步多少（${unit}）`, `比最早的 ${first.name} 强多少（${unit}）`, "用在游戏里吗"], versions.map(v => [
     el("div", {}, el("strong", { textContent: v.name }), el("div", { className: "muted", textContent: `${v.kind} · ${v.date}` })), v.what,
     v.step ? el("div", {}, `比 ${v.after}：`, el("strong", { textContent: pm(v.step) }), el("div", { className: "muted", textContent: v.step.met ? `直接对打 ${v.step.met} 副牌` : "没直接对打，由共同对手推算" })) : "—",
-    v === first ? el("span", { className: "muted", textContent: "起点" }) : el("div", { className: "gain" }, el("div", {}, el("i", { style: `width:${Math.max(0, 100 * v.total.margin / most)}%` })), el("span", { textContent: pm(v.total) })),
+    v === first ? el("span", { className: "muted", textContent: "起点" }) : el("div", { className: "gain" }, el("div", {}, el("i", { style: `width:${Math.max(0, 100 * v.total.margin / most)}%` })), el("span", { textContent: pm(v.total) + (estimated || v.total.deals ? "" : " *") })),
     v.now ? "现在用的就是它" : v.status]), []);
   [...box.querySelectorAll("tbody tr")].forEach((tr, i) => { if (versions[i] === now) tr.className = "top"; });
   $("path-" + game).replaceChildren(el("div", { className: "champion", textContent: `游戏现在用 ${now.name}（${now.kind}）` }),
-    el("div", { className: "muted verdict", textContent: (direct ? `和最早的 ${first.name} 直接对打 ${direct.deals} 副牌，每局多${gain(direct)}。` : `比最早的 ${first.name} 每局多${gain(now.total)}（推算）。`) + (estimated ? "下表从旧到新，由各场对打合起来推算；各步的优势其实不能简单相加，两两对打打完后会换成直接对打的结果。" : "下表从旧到新，都是直接对打的结果。") }), box,
+    el("div", { className: "muted verdict", textContent: (direct ? `和最早的 ${first.name} 直接对打 ${direct.deals} 副牌，每局多${gain(direct)}。` : `比最早的 ${first.name} 每局多${gain(now.total)}（推算）。`) + (estimated ? "下表从旧到新，由各场对打合起来推算；各步的优势其实不能简单相加，两两对打打完后会换成直接对打的结果。" : "下表从旧到新，都是直接对打的结果" + (guessed ? `；带 * 的没有和 ${first.name} 直接打过，由共同对手推算。` : "。")) }), box,
     el("p", { className: "muted", textContent: "每副牌都换座位重打，双方拿到的牌一样。± 后面是一个标准误。" + (game === "sj" ? "升级比的是级数，每场对打双方每步用时相同。" : "") }));
   table($("proof-" + game), ["A", "B", `A 比 B 强（${unit}）`, "牌数", ...(game === "sj" ? ["每步秒数"] : [])],
     matches.map(m => [m.a, m.b, `${signed(m.margin, digits(game))} ± ${m.se.toFixed(digits(game))}`, m.deals, ...(game === "sj" ? [m.sec ?? ""] : [])]), [2, 3, 4]);
@@ -171,7 +171,7 @@ function drawPath(game) {
 function drawMatrix(game) {
   const t = state.path[game]?.matrix, d = game === "dh" ? 0 : 2, unit = state.path[game]?.unit, host = $("matrix-" + game);
   if (!t) return host.replaceChildren();
-  const cell = {}, few = Math.min(...t.cells.map(c => c.deals)), many = Math.max(...t.cells.map(c => c.deals)), first = t.names[0], last = t.names.at(-1);
+  const cell = {}, few = Math.min(...t.cells.map(c => c.deals)), many = Math.max(...t.cells.map(c => c.deals)), first = t.chain?.first, last = t.names.at(-1);
   for (const c of t.cells) { cell[c.a + "|" + c.b] = [c.margin, c]; cell[c.b + "|" + c.a] = [-c.margin, c]; }
   const most = Math.max(...t.cells.map(c => Math.abs(c.margin)), 1e-9);
   const box = el("div", { className: "scroll matrix" }, el("table", {},

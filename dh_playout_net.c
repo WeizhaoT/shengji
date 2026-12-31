@@ -31,9 +31,20 @@ void init(void) {
         UV[c] = v * (1 << e);
     }
 }
+/* The second part of a network that looks at every play by itself (dh_ai_v5.py): the sum of what is known about the play's cards, facts about
+ * the table and the first part's outputs go through two more layers. Without it, a play's score is linear in the first part's outputs. */
+#define MAX3 128
+#define MAX4 64
+enum { CARD_FACTS = 28, TABLE_FACTS = 61 };
+typedef struct {
+    int n3, n4;
+    float how[3][MAX3], pair[MAX3], two[MAX3], card[CARD_FACTS][MAX3], taking[CARD_FACTS][MAX3], table[TABLE_FACTS][MAX3], state[MAX2][MAX3];
+    float face[N_OUT][MAX3], c0[MAX3], d[MAX3][MAX4], d0[MAX4], e[MAX4], e0;
+} Second;
 /* The weights are stored by input, so that every loop adds a multiple of one row to a vector. */
 typedef struct {
     int n1, n2;
+    Second *second;
     float a[N_IN][MAX1], a0[MAX1], b[MAX1][MAX2], b0[MAX2], card[N_OUT][MAX2 + 1], pair[N_OUT][MAX2 + 1];
 } Net;
 Net *net_new(int n1, int n2, const float *a, const float *a0, const float *b, const float *b0, const float *card, const float *pair) {
@@ -58,7 +69,46 @@ Net *net_new(int n1, int n2, const float *a, const float *a0, const float *b, co
     }
     return w;
 }
-void net_free(Net *w) { free(w); }
+void net_free(Net *w) {
+    free(w->second);
+    free(w);
+}
+/* c: n3 rows of 5 + 2 * CARD_FACTS + TABLE_FACTS + n2 + faces inputs; card: N_OUT rows of `faces` numbers that stand for a card */
+int net_second(Net *w, int n3, int n4, int faces, const float *c, const float *c0, const float *d, const float *d0, const float *e, float e0,
+               const float *card) {
+    Second *q = n3 > MAX3 || n4 > MAX4 ? NULL : calloc(1, sizeof *q);
+    if (!q)
+        return 0;
+    int n = 5 + 2 * CARD_FACTS + TABLE_FACTS + w->n2 + faces;
+    for (int i = 0; i < n3; i++) {
+        const float *r = c + i * n;
+        for (int j = 0; j < 3; j++)
+            q->how[j][i] = *r++;
+        q->pair[i] = *r++;
+        q->two[i] = *r++;
+        for (int j = 0; j < CARD_FACTS; j++)
+            q->card[j][i] = *r++;
+        for (int j = 0; j < CARD_FACTS; j++)
+            q->taking[j][i] = *r++;
+        for (int j = 0; j < TABLE_FACTS; j++)
+            q->table[j][i] = *r++;
+        for (int j = 0; j < w->n2; j++)
+            q->state[j][i] = *r++;
+        for (int f = 0; f < N_OUT; f++)
+            for (int j = 0; j < faces; j++)
+                q->face[f][i] += card[f * faces + j] * r[j];
+        for (int j = 0; j < n4; j++)
+            q->d[i][j] = d[j * n3 + i];
+    }
+    memcpy(q->c0, c0, sizeof(float) * n3);
+    memcpy(q->d0, d0, sizeof(float) * n4);
+    memcpy(q->e, e, sizeof(float) * n4);
+    q->e0 = e0;
+    q->n3 = n3;
+    q->n4 = n4;
+    w->second = q;
+    return 1;
+}
 static inline void add(float *restrict y, const float *restrict x, float k, int n) {
     for (int i = 0; i < n; i++)
         y[i] += k * x[i];
@@ -102,6 +152,7 @@ typedef struct {
     int others[4], doublers[4], top_doubler[4], hearts[4], voids[4]; /* cards won; voids: bit per suit */
     double heart_sum[4], other_sum[4], pig_sum[4], doubler_sum[4];
     int pigs[4], sheep[4], heart_value[4], exposed[4];               /* exposed: QS, JD, 10C, hearts */
+    int left[52];                                                    /* cards in all hands, by face */
     float own[4][MAX1], all[MAX1]; /* first layer: each hand as own instead of unseen cards; all hands as unseen cards */
 } State;
 static int winner(const Play *t, int n, int leader) {
@@ -135,6 +186,7 @@ static void see_hands(State *s, const Net *w) {
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < s->h[i].n; j++) {
             int c = s->h[i].c[j], f = AL(c), k = KD[c], x = k == 4 ? 0 : k == 2 ? 1 : k == 1 ? 2 : k >= 8 ? 3 : -1;
+            s->left[f]++;
             add(s->own[i], w->a[I_HAND + f], 1, w->n1);
             add(s->own[i], w->a[I_UNSEEN + f], -1, w->n1);
             add(s->all, w->a[I_UNSEEN + f], 1, w->n1);
@@ -149,6 +201,7 @@ static void remove_card(State *s, const Net *w, int seat, int c) {
         i++;
     memmove(h->c + i, h->c + i + 1, sizeof(int) * (h->n - i - 1));
     h->n--;
+    s->left[f]--;
     add(s->own[seat], w->a[I_HAND + f], -1, w->n1);
     add(s->own[seat], w->a[I_UNSEEN + f], 1, w->n1);
     add(s->all, w->a[I_UNSEEN + f], -1, w->n1);
@@ -157,10 +210,130 @@ static _Thread_local struct {
     int on, n, c[600][2];
     float v[600];
 } LIST; /* every play with its score, for network_scores */
+/* ---- the second part */
+typedef struct {
+    float base[MAX3], of[3][52][MAX3]; /* what the first layer gets from the table, and from a card for each way of playing it */
+    unsigned char ready[3][52];
+    int own[52], unseen[52], table[52], voids[4];
+} View;
+static const float HEART[13] = {0, 0, 0, .2f, .2f, .2f, .2f, .2f, .2f, .4f, .6f, .8f, 1};
+static void look(View *v, const State *s, const Second *q, const float *z, int n2, int seat, const Play *t, int nt, int leader, int first,
+                 const float *won, const float *score) {
+    float ks[TABLE_FACTS + MAX2], x[TABLE_FACTS] = {0};
+    const float *rows[TABLE_FACTS + MAX2];
+    int m = 0, k = 0;
+    memset(v->ready, 0, sizeof v->ready);
+    memset(v->own, 0, sizeof v->own);
+    memset(v->table, 0, sizeof v->table);
+    for (int i = 0; i < s->h[seat].n; i++)
+        v->own[AL(s->h[seat].c[i])]++;
+    for (int f = 0; f < 52; f++)
+        v->unseen[f] = s->left[f] - v->own[f];
+    for (int i = 0; i < nt; i++)
+        for (int j = 0; j < t[i].n; j++)
+            v->table[AL(t[i].c[j])]++;
+    for (int i = 1; i < 4; i++)
+        v->voids[i] = s->voids[(seat + i) & 3];
+    const int *of[3] = {v->table, v->unseen, v->own};
+    for (int i = 0; i < 3; i++, k += 5) {
+        const int *c = of[i];
+        x[k] = c[36];
+        x[k + 1] = c[22];
+        x[k + 2] = c[8];
+        for (int r = 0; r < 13; r++) {
+            x[k + 3] += c[39 + r] / 4.f;
+            x[k + 4] += c[39 + r] * HEART[r];
+        }
+    }
+    for (int i = 0; i < 4; i++)
+        x[k++] = score[i] / 2;
+    for (int i = 0; i < 20; i++)
+        x[k++] = won[i];
+    for (int i = 0; i < 4; i++)
+        x[k++] = s->exposed[i];
+    x[k++] = s->h[seat].n / 26.f;
+    x[k++] = first;
+    if (nt) {
+        x[k + ((winner(t, nt, leader) - seat) & 3)] = 1;
+        x[k + 8 + SU(t[0].c[0])] = 1;
+    }
+    x[k + 4 + nt] = x[k + 12 + nt] = 1;
+    for (int i = 0; i < TABLE_FACTS; i++)
+        if (x[i]) {
+            rows[m] = q->table[i];
+            ks[m++] = x[i];
+        }
+    for (int i = 0; i < n2; i++)
+        if (z[i]) {
+            rows[m] = q->state[i];
+            ks[m++] = z[i];
+        }
+    memcpy(v->base, q->c0, sizeof(float) * q->n3);
+    add_rows(v->base, rows, ks, m, q->n3);
+}
+static const float *card_part(View *v, const Second *q, int how, int f) {
+    float *y = v->of[how][f];
+    if (v->ready[how][f])
+        return y;
+    v->ready[how][f] = 1;
+    int u = f / 13, r = f % 13, hi[3] = {0}, lo[3] = {0};
+    const int *of[3] = {v->unseen + 13 * u, v->own + 13 * u, v->table + 13 * u};
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < r; j++)
+            lo[i] += of[i][j];
+        for (int j = r + 1; j < 13; j++)
+            hi[i] += of[i][j];
+    }
+    int un = hi[0] + lo[0] + of[0][r], own = hi[1] + lo[1] + of[1][r];
+    float x[CARD_FACTS] = {hi[0] / 4.f, lo[0] / 4.f, of[0][r] / 4.f, hi[1] / 4.f, lo[1] / 4.f, own / 4.f, hi[2] / 4.f, (hi[2] + lo[2] + of[2][r]) / 4.f,
+                           r / 8.f, !hi[0], !un, own == 1, !lo[1], f == 36, f == 22, f == 8, u == 3, u == 2 && r > 10, u == 1 && r > 9,
+                           u == 0 && r > 8, u == 3 ? HEART[r] : 0};
+    x[21 + u] = 1;
+    for (int i = 1; i < 4; i++)
+        x[24 + i] = v->voids[i] >> u & 1;
+    const float *rows[2 * CARD_FACTS];
+    float ks[2 * CARD_FACTS];
+    int m = 0;
+    for (int i = 0; i < CARD_FACTS; i++)
+        if (x[i]) {
+            rows[m] = q->card[i];
+            ks[m++] = x[i];
+            if (how == 1) {
+                rows[m] = q->taking[i];
+                ks[m++] = x[i];
+            }
+        }
+    memcpy(y, q->face[53 * how + f], sizeof(float) * q->n3);
+    add_rows(y, rows, ks, m, q->n3);
+    return y;
+}
+/* The score of playing f (and g, if it is a face). */
+static float second_score(View *v, const Second *q, int how, int f, int g) {
+    const float *a = card_part(v, q, how, f), *b = g >= 0 ? card_part(v, q, how, g) : NULL, *rows[MAX3];
+    float y[MAX3], z[MAX4], ks[MAX3], sum = 0;
+    int n3 = q->n3, n4 = q->n4, m = 0;
+    for (int i = 0; i < n3; i++)
+        y[i] = v->base[i] + q->how[how][i] + a[i];
+    if (b)
+        for (int i = 0; i < n3; i++)
+            y[i] += b[i] + q->two[i];
+    if (f == g)
+        add(y, q->pair, 1, n3);
+    for (int i = 0; i < n3; i++)
+        if (y[i] > 0) {
+            rows[m] = q->d[i];
+            ks[m++] = y[i];
+        }
+    memcpy(z, q->d0, sizeof(float) * n4);
+    add_rows(z, rows, ks, m, n4);
+    for (int i = 0; i < n4; i++)
+        sum += (z[i] > 0 ? z[i] : 0) * q->e[i];
+    return 3 * (sum + q->e0);
+}
 /* The network's play for `seat`, from what this seat knows. */
 #define USE(row, k) (rows[m] = (row), ks[m++] = (k))
 static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt, int leader, int first, const Rules *g, float *value) {
-    float y[MAX1], z[MAX2 + 1], ks[MAX1];
+    float y[MAX1], z[MAX2 + 1], ks[MAX1], won_x[20] = {0}, score_x[4] = {0};
     const float *rows[MAX1];
     int m = 0;
     int n1 = w->n1, n2 = w->n2, led = -1, top = 0;
@@ -187,14 +360,14 @@ static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt
     for (int k = 0; k < 4; k++) {
         int q = (seat + k) & 3, won = I_WON + 5 * k;
         if (s->pigs[q])
-            USE(w->a[won], s->pigs[q]);
+            USE(w->a[won], won_x[5 * k] = s->pigs[q]);
         if (s->sheep[q])
-            USE(w->a[won + 1], s->sheep[q]);
+            USE(w->a[won + 1], won_x[5 * k + 1] = s->sheep[q]);
         if (s->doublers[q])
-            USE(w->a[won + 2], s->doublers[q]);
+            USE(w->a[won + 2], won_x[5 * k + 2] = s->doublers[q]);
         if (s->hearts[q]) {
-            USE(w->a[won + 3], s->hearts[q] > 10 ? 10 : s->hearts[q]); /* inputs are kept within +-10 */
-            USE(w->a[won + 4], s->heart_value[q] / 100.f);
+            USE(w->a[won + 3], won_x[5 * k + 3] = s->hearts[q] > 10 ? 10 : s->hearts[q]); /* inputs are kept within +-10 */
+            USE(w->a[won + 4], won_x[5 * k + 4] = s->heart_value[q] / 100.f);
         }
         if (s->pigs[q] + s->sheep[q] + s->hearts[q]) {
             double v = -s->heart_value[q] * (double)(1 << s->exposed[3]) - 100. * s->pigs[q] * (1 << s->exposed[0]) +
@@ -202,7 +375,7 @@ static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt
             if (s->doublers[q])
                 v *= 1 + g->exp * s->exposed[2] + g->get * s->doublers[q];
             v /= 100;
-            USE(w->a[I_SCORE + k], v > 10 ? 10 : v < -10 ? -10 : v);
+            USE(w->a[I_SCORE + k], score_x[k] = v > 10 ? 10 : v < -10 ? -10 : v);
         }
         if (s->exposed[k])
             USE(w->a[I_EXPOSED + k], s->exposed[k]);
@@ -222,6 +395,10 @@ static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt
     for (int i = 0; i < n2; i++)
         if (z[i] < 0)
             z[i] = 0;
+    const Second *q2 = w->second;
+    View view;
+    if (q2)
+        look(&view, s, q2, z, n2, seat, t, nt, leader, first, won_x, score_x);
     z[n2++] = 1; /* constant */
     int count[52] = {0}, code[52], face[30], n = 0, follow = 0;
     for (int i = 0; i < h->n; i++) {
@@ -234,8 +411,8 @@ static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt
     }
     Play best = {1, {h->c[0], 0}};
     float bv = -1e30f;
-#define CARD(m, f) dot(w->card[(m) + (f)], z, n2)
-#define PAIR(m, f) (2 * CARD(m, f) + dot(w->pair[(m) + (f)], z, n2))
+#define CARD(m, f) (q2 ? second_score(&view, q2, (m) / 53, f, -1) : dot(w->card[(m) + (f)], z, n2))
+#define PAIR(m, f) (q2 ? second_score(&view, q2, (m) / 53, f, f) : 2 * dot(w->card[(m) + (f)], z, n2) + dot(w->pair[(m) + (f)], z, n2))
 #define TRY(k, x, y, value_)                                                                                                       \
     do {                                                                                                                           \
         float v_ = (value_);                                                                                                       \
@@ -271,7 +448,7 @@ static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt
         float v[52];
         int owed = 0; /* a pair must be followed with a pair */
         for (int i = 0; i < n; i++) {
-            v[face[i]] = CARD(LOSE, face[i]);
+            v[face[i]] = q2 ? 0 : CARD(LOSE, face[i]);
             owed |= follow >= 2 && face[i] / 13 == led && count[face[i]] == 2;
         }
         for (int i = 0; i < n; i++) {
@@ -286,7 +463,7 @@ static Play choose(const State *s, const Net *w, int seat, const Play *t, int nt
                 if ((e == f && count[f] < 2) || (f / 13 == led) + (e / 13 == led) != (follow > 2 ? 2 : follow))
                     continue;
                 int banned = first && ((f / 13 != led && BAN[code[f]]) || (e / 13 != led && BAN[code[e]]));
-                TRY(2, f, e, v[f] + v[e] + (e == f ? dot(w->pair[LOSE + f], z, n2) : 0) - (banned ? 1e6f : 0));
+                TRY(2, f, e, (q2 ? second_score(&view, q2, 2, f, e) : v[f] + v[e] + (e == f ? dot(w->pair[LOSE + f], z, n2) : 0)) - (banned ? 1e6f : 0));
             }
         }
     }

@@ -1,7 +1,7 @@
 """Every version against every other version on the same deals.
 
   python -m training.matrix --game dh --deals 100 --offset 375000 --workers 8            # all versions in versions.json
-  python -m training.matrix --game sj --deals 120 --offset 375000 --sec 0.6
+  python -m training.matrix --game sj --deals 100 --offset 375000 --sec 0.6              # the newest one and the 5 before it (--past)
   python -m training.matrix --show training/matrix                                       # print the tables
 
 Margins between neighbours in the version history cannot be added up: a version may beat the one before it by learning its habits and
@@ -23,6 +23,13 @@ from typing import Dict, List, Optional
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+PAST = {"sj": 5}  # a new version meets at most this many of the versions before it
+
+
+def newest(game: str, names: List[str], past: Optional[int] = None) -> List[str]:
+    """The versions that meet: the last of `names` and at most `past` before it (0: all of them)."""
+    past = PAST.get(game, 0) if past is None else past
+    return names[-past - 1:] if past else names
 
 
 def with_sec(spec: str, sec: Optional[float]) -> str:
@@ -56,7 +63,7 @@ def mean_se(x: np.ndarray) -> Dict[str, float]:
 
 
 def table(rows: List[dict], order: List[str]) -> Optional[dict]:
-    """The margins of all pairs, and whether the steps of the chain `order` add up to the margin of its last version over its first."""
+    """The margins of all pairs, and whether the steps of the chain `order` add up to the margin of its last version over the oldest one it met."""
     played: Dict[tuple, Dict[int, dict]] = {}
     for r in rows:
         if "margin" in r and r["a"] in order and r["b"] in order:
@@ -74,12 +81,13 @@ def table(rows: List[dict], order: List[str]) -> Optional[dict]:
     names = [v for v in order if any(v in (c["a"], c["b"]) for c in cells)]
     out = {"names": names, "cells": cells, "sec": next((r["sec"] for r in rows if r.get("sec")), None),
            "illegal": sum("illegal" in r for r in rows)}
-    steps, ends = [played.get(p, {}) for p in zip(names[1:], names)], played.get((names[-1], names[0]), {})
+    chain = names[next((i for i, n in enumerate(names) if (names[-1], n) in played), 0):]
+    steps, ends = [played.get(p, {}) for p in zip(chain[1:], chain)], played.get((chain[-1], chain[0]), {})
     common = sorted(set(ends).intersection(*steps))
-    if len(names) > 2 and len(common) > 1:  # the same deals on both sides, so that the luck of the deals cancels
+    if len(chain) > 2 and len(common) > 1:  # the same deals on both sides, so that the luck of the deals cancels
         total = np.array([sum(s[d]["margin"] for s in steps) for d in common])
         direct = np.array([ends[d]["margin"] for d in common])
-        out["chain"] = {"deals": len(common), "sum": mean_se(total), "direct": mean_se(direct), "gap": mean_se(direct - total)}
+        out["chain"] = {"first": chain[0], "deals": len(common), "sum": mean_se(total), "direct": mean_se(direct), "gap": mean_se(direct - total)}
     return out
 
 
@@ -94,14 +102,15 @@ def show(t: dict, digits: int) -> None:
         print(line)
     print("deals", min(c["deals"] for c in t["cells"]), "to", max(c["deals"] for c in t["cells"]), "| illegal plays", t["illegal"])
     if "chain" in t:
-        print("; ".join(f"{k} {v['margin']:+.{digits}f} ± {v['se']:.{digits}f}" for k, v in t["chain"].items() if k != "deals"), f"({t['chain']['deals']} deals)")
+        print("; ".join(f"{k} {v['margin']:+.{digits}f} ± {v['se']:.{digits}f}" for k, v in t["chain"].items() if isinstance(v, dict)), f"({t['chain']['deals']} deals)")
 
 
 def main() -> None:
     from . import env, evaluate
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game", choices=env.GAMES)
-    p.add_argument("--versions", nargs="+", help="names from versions.json (default: all), or NAME=SPEC for one that is not in it")
+    p.add_argument("--versions", nargs="+", help="names from versions.json (default: see --past), or NAME=SPEC for one that is not in it")
+    p.add_argument("--past", type=int, help="without --versions: the newest version and at most this many before it, 0 for all (default: sj 5, dh all)")
     p.add_argument("--deals", type=int, default=100)
     p.add_argument("--offset", type=int, default=0, help="skip this many deals of the dev set")
     p.add_argument("--sec", type=float, help="sj: seconds per play for every version")
@@ -117,7 +126,7 @@ def main() -> None:
                 show(t, 0 if game == "dh" else 2)
         return
     specs = {v["name"]: v["specs"][0] for v in history[a.game]["versions"]}
-    chosen = dict((n.split("=", 1) if "=" in n else (n, specs[n])) for n in a.versions or specs)
+    chosen = dict((n.split("=", 1) if "=" in n else (n, specs[n])) for n in a.versions or newest(a.game, list(specs), a.past))
     chosen = {n: with_sec(s, a.sec) for n, s in chosen.items()}
     out = Path(a.out) / f"{a.game}_{a.offset}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)

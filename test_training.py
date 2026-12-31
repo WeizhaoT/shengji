@@ -465,6 +465,12 @@ class MonitorTest(unittest.TestCase):
         path = monitor.version_path(game, table)
         self.assertEqual([v["total"]["margin"] for v in path["versions"]], [0, 10, 12])
         self.assertEqual([v["step"]["margin"] for v in path["versions"][1:]], [10, 20])
+        late = matrix.table(rows + [{"a": "4", "b": b, "seed": i, "margin": m + (-1) ** i} for i in range(20) for b, m in (("3", 5), ("2", 21))], ["1", "2", "3", "4"])
+        self.assertEqual((late["chain"]["first"], late["chain"]["sum"]["margin"], late["chain"]["direct"]["margin"]), ("2", 25, 21))
+        path = monitor.version_path(game | {"versions": game["versions"] + [{"name": "4", "after": "3"}]}, late)  # 4 skipped the oldest version
+        last = path["versions"][-1]
+        self.assertEqual((path["estimated"], last["step"]["margin"], "deals" in last["total"]), (False, 5, False))
+        self.assertTrue(12 + 5 < last["total"]["margin"] < 10 + 21)
         few = matrix.table(rows[:30], ["1", "2", "3"])  # 10 deals each: too few to use
         self.assertTrue(monitor.version_path(game | {"matches": [{"a": "2", "b": "1", "margin": 5.0, "se": 1.0, "deals": 9}, {"a": "3", "b": "2", "margin": 5.0, "se": 1.0, "deals": 9}]}, few)["estimated"])
 
@@ -474,8 +480,15 @@ class MonitorTest(unittest.TestCase):
             argv = f"python -m training.matrix --game sj --sec 0.6 --deals 10 --offset 7 --out {d}".split()
             evaluate.report(d + "/sj_7.jsonl", 30, 150)
             t, few = state.task("本机", 60, argv, [], {}), state.task("本机", 60, argv + ["--versions", "v6", "v8", "x=fast"], [], {})
+            every = state.task("本机", 60, argv + ["--past", "0"], [], {})
             n = len(state.versions["sj"]["versions"])
-            self.assertEqual((t["done"], t["total"], few["total"]), (30, 10 * n * (n - 1) // 2, 30))
+            self.assertEqual((t["done"], t["total"], few["total"], every["total"]), (30, 150, 30, 10 * n * (n - 1) // 2))
+
+    def test_a_new_version_meets_at_most_five_older_ones_in_shengji(self):
+        names = [str(i) for i in range(9)]
+        self.assertEqual(matrix.newest("sj", names), names[-6:])
+        self.assertEqual(matrix.newest("sj", names[:4]), names[:4])
+        self.assertEqual([matrix.newest("sj", names, 0), matrix.newest("dh", names), matrix.newest("dh", names, 2)], [names, names, names[-3:]])
 
     def test_history_ends_with_the_ai_the_game_uses(self):
         root = Path(monitor.__file__).resolve().parent.parent
@@ -491,7 +504,7 @@ class MonitorTest(unittest.TestCase):
     def test_results_use_the_names_of_the_history(self):
         state = monitor.State(argparse.Namespace(live=None, runs=[], data=[], results=[]))
         name = lambda game, a, b="auto": state.side({"game": game, "a": a, "b": b}, "a")
-        self.assertEqual([name("dh", "@dh_best"), name("dh", "module:dh_ai_v4?worlds=1600"), name("dh", "current")], ["v4", "v4（每步最多 1,600 副）", "v1"])
+        self.assertEqual([name("dh", "@dh_best"), name("dh", "module:dh_ai_v4?worlds=1600"), name("dh", "current")], ["v5", "v4（每步最多 1,600 副）", "v1"])
         self.assertEqual(name("sj", "@sj_best?sec=1", "@sj_classic?sec=1.0"), "v15")
         self.assertEqual(name("sj", "@sj_classic?sec=1", "@sj_classic?sec=2"), "v15 传统版（每步 1 秒）")  # the time is the difference
 
