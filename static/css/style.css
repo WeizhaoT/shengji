@@ -91,7 +91,6 @@ body.mode-game {
   font-family: var(--ui-font);
   padding: 2px 6px;
   border-radius: 4px;
-  cursor: pointer;
 }
 
 .dh-auto-wrap {
@@ -108,7 +107,6 @@ body.mode-game {
   font-weight: 700;
   padding: 6px 14px;
   border-radius: 8px;
-  cursor: pointer;
   white-space: nowrap;
 }
 .dh-hud-btn.active {
@@ -151,7 +149,6 @@ body.mode-game {
   font-weight: 700;
   padding: 6px 12px;
   border-radius: 7px;
-  cursor: pointer;
   white-space: nowrap;
   text-align: center;
 }
@@ -310,7 +307,6 @@ body.mode-game {
   font-weight: 700;
   font-size: 18px;
   line-height: 22px;
-  cursor: pointer;
   background: #e9ecf2;
   color: #1a2433;
   border: 1px solid #8a94a6;
@@ -377,7 +373,6 @@ body.mode-game {
 
 .avatar-choice {
   position: absolute;
-  cursor: pointer;
 }
 
 .avatar-choice img {
@@ -533,7 +528,6 @@ body.lang-en .legend-lbl {
   height: 60px;
   border: none;
   border-radius: 3px;
-  cursor: pointer;
   font-size: 34px;
   line-height: 60px;
   text-align: center;
@@ -891,7 +885,6 @@ body.lang-en .legend-lbl {
   font-weight: 700;
   font-size: 18px;
   line-height: 24px;
-  cursor: pointer;
   background: #e9ecf2;
   color: #1a2433;
   border: 1px solid #7f8a9c;
@@ -960,7 +953,6 @@ body.lang-en .legend-lbl {
 }
 
 .card-hand {
-  cursor: pointer;
 }
 
 .card-hand.disabled {
@@ -1020,7 +1012,6 @@ body.lang-en .legend-lbl {
   font-family: var(--ui-font);
   padding: 3px 10px;
   border-radius: 6px;
-  cursor: pointer;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
 }
 #god-badge.shift-right {
@@ -1061,7 +1052,6 @@ body.lang-en .legend-lbl {
   color: #fde68a;
   font-size: 16px;
   line-height: 1;
-  cursor: pointer;
   padding: 0 4px;
 }
 #god-panel-body {
@@ -1242,7 +1232,6 @@ body.lang-en .legend-lbl {
   font-weight: 800;
   color: #fff;
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  cursor: pointer;
 }
 .dh-end-sb-ready:disabled { opacity: 0.45; cursor: not-allowed; }
 .dh-end-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; color: #e2e8f0; width: 100%; }
@@ -1269,3 +1258,12 @@ body.lang-en .legend-lbl {
 .dh-end-card.exposed { box-shadow: 0 0 0 1.5px #facc15, 0 2px 6px rgba(0,0,0,0.6); }
 .dh-end-card img { width: 100%; height: 100%; border-radius: 4px; display: block; }
 .dh-end-card:hover { transform: translateY(-6px); z-index: 90 !important; }
+
+/* ==================== Watching four bots (inside bot_table.html) ==================== */
+.watching #dh-auto-wrap,
+.watching #last-round-btn {
+  display: none !important;
+}
+.watching .player-avatar:hover {
+  box-shadow: 0 0 0 4px #facc15;
+}

@@ -478,6 +478,11 @@
   let lastAutoKey = "";
   let pendingTestKey = "";
 
+  // Set when this page is shown inside bot_table.html: four bots play and we only watch. That page decides
+  // whose place we see the table from, and whether we see it live or an earlier trick.
+  const watch = window.frameElement ? window.parent.BotTable || null : null;
+  if (watch) document.documentElement.classList.add("watching");
+
   // ==================== State ====================
   const TOKEN_KEY = `shengji_token_${window.location.port || "default"}`;
   let token = sessionStorage.getItem(TOKEN_KEY) || "";
@@ -642,6 +647,10 @@
         }
         return;
       }
+      if (watch && (msg.type === "SYNC" || msg.type === "REPLAY")) {
+        watch.receive(msg);
+        return;
+      }
       if (msg.type === "SYNC") {
         const prevPhase = state ? state.phase : null;
         state = msg;
@@ -763,6 +772,12 @@
     document.querySelectorAll(".lang-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.lang === lang);
     });
+  }
+
+  function showWatched(seen) {
+    state = seen;
+    render();
+    updateTimers();
   }
 
   function render() {
@@ -1208,7 +1223,7 @@
       $("center-status").textContent = "";
     } else if (state.phase === "LOBBY") {
       $("center-status").textContent = tr("waitPlayers");
-    } else if (state.phase === "READY_CHECK") {
+    } else if (state.phase === "READY_CHECK" && !watch) {
       $("center-status").textContent = state.seats[me] && state.seats[me].ready ? tr("waitReadyOthers") : tr("waitReady");
     } else {
       $("center-status").textContent = "";
@@ -1360,6 +1375,16 @@
       btnAuto.classList.toggle("auto-active", aMode === "always");
       btnAuto.classList.toggle("auto-once-active", aMode === "once");
       if (aMode !== "off" && autoMenu) autoMenu.classList.add("hidden");
+    }
+
+    if (watch) {
+      const nameOf = (seat) => (state.seats[seat] ? state.seats[seat].name : "");
+      hint.textContent = state.phase === "DEALING"
+        ? (lang === "zh" ? `发牌中 ${state.dealProgress || 0}/${state.dealTotal || 0}` : `Dealing ${state.dealProgress || 0}/${state.dealTotal || 0}`)
+        : state.phase === "CALLING" ? (lang === "zh" ? "叫主中…" : "Calling trump…")
+          : state.phase === "BURYING" ? tr("waitBury")(nameOf(state.dealer))
+            : state.phase === "PLAYING" ? tr("waitTurn")(nameOf(state.currentTurn)) : "";
+      return;
     }
 
     if (state.phase === "LOBBY" || state.phase === "READY_CHECK") {
@@ -1521,7 +1546,7 @@
     }).join("");
     container.innerHTML = html;
 
-    container.querySelectorAll(".hand-card").forEach((el) => {
+    if (!watch) container.querySelectorAll(".hand-card").forEach((el) => {
       el.onclick = () => {
         const cid = parseInt(el.dataset.cid, 10);
         if (selectedCardIds.has(cid)) selectedCardIds.delete(cid);
@@ -1538,7 +1563,7 @@
       container: $("hand-container"),
       cardSelector: ".hand-card",
       getId: (el) => parseInt(el.dataset.cid, 10),
-      isEnabled: () => (state.myHand || []).length > 0,
+      isEnabled: () => !watch && (state.myHand || []).length > 0,
       onToggle: (el, cid) => {
         if (selectedCardIds.has(cid)) selectedCardIds.delete(cid);
         else selectedCardIds.add(cid);
@@ -1652,6 +1677,10 @@
     const btn = $("res-ready-btn");
     btn.textContent = meInfo && meInfo.ready ? tr("readyWaiting") : (isOver ? tr("newMatch") : tr("nextReady"));
     btn.disabled = !!(meInfo && meInfo.ready);
+    if (watch) {
+      btn.textContent = lang === "zh" ? "下一局" : "Next frame";
+      btn.disabled = false;
+    }
     resultModal.classList.remove("hidden");
     renderEndInitialHands(r);
   }
@@ -1918,6 +1947,7 @@
     b.onclick = () => {
       lang = b.dataset.lang;
       render();
+      if (watch) watch.refresh();
     };
   });
 
@@ -1957,7 +1987,7 @@
   };
 
   $("btn-ready").onclick = () => sendMsg({ type: "READY", frameId: state.frameId, actionId: nextActionId() });
-  $("res-ready-btn").onclick = () => sendMsg({ type: "READY", frameId: state.frameId, actionId: nextActionId() });
+  $("res-ready-btn").onclick = () => watch ? watch.next() : sendMsg({ type: "READY", frameId: state.frameId, actionId: nextActionId() });
 
   $("btn-pass").onclick = () => {
     sendMsg({ type: "CALL", cardIds: [], frameId: state.frameId, actionId: nextActionId() });
@@ -2139,7 +2169,7 @@
         if (seat === me) selfRow.classList.remove("hidden");
       });
       const meInfo = state.seats[me];
-      if (remMs <= 0 && meInfo && !meInfo.passedCall) {
+      if (remMs <= 0 && meInfo && !meInfo.passedCall && !watch) {
         const passKey = `${state.frameId}:${Math.round(state.callDeadlineTs)}`;
         if (passKey !== lastAutoCallPassKey) {
           lastAutoCallPassKey = passKey;
@@ -2227,5 +2257,21 @@
     sendMsg({ type: "PING", ts: Date.now() });
   }, 15000);
 
+  if (watch) {
+    ["east", "north", "west"].forEach((pos, i) => {
+      $(`pzone-${pos}`).addEventListener("click", (ev) => {
+        if (ev.target.closest(".p-avatar-wrap")) watch.look((state.yourSeat + i + 1) % 4);
+      });
+    });
+    watch.attach({
+      window,
+      lang: () => lang,
+      send: sendMsg,
+      show: showWatched,
+      sorted: (cards) => cards,
+      suit: (card) => effectiveSuit(card.alias, state.trumpSuit, state.trumpRank),
+      trump: (card) => isTrumpCard(card.alias, state.trumpSuit, state.trumpRank),
+    });
+  }
   connectWS();
 })();

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import copy
 import ipaddress
 import json
@@ -39,6 +40,7 @@ from advanced_ai import (
     clone_sj_view_for_ai,
 )
 from auto_play import autopilot_double_hearts
+from bot_table import BotTable
 from game_engine import DoubleHeartsRoom, GameConfig, GamePhase
 from shengji_engine import ShengjiConfig, ShengjiRoom, SPhase, call_strength, level_to_laps
 
@@ -143,6 +145,8 @@ class BaseConnectionManager:
         self._disconnect_tasks: Dict[str, asyncio.Task] = {}
         self._lock: Optional[asyncio.Lock] = None
         self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
+        self.bot_table: Optional[BotTable] = None  # set when four bots play and everybody else watches
+        self._hold: Optional[asyncio.Event] = None  # while the game stands still
 
     def log(self, message: str) -> None:
         if self._log_callback is not None:
@@ -175,6 +179,42 @@ class BaseConnectionManager:
             self._lock = asyncio.Lock()
             self._lock_loop = loop
         return self._lock
+
+    @property
+    def held(self) -> bool:
+        return self._hold is not None
+
+    @contextlib.asynccontextmanager
+    async def _next_step(self):
+        """The room lock for a step that the game takes by itself: it waits while the game stands still."""
+        while True:
+            while self._hold is not None:
+                await self._hold.wait()
+            async with self._get_lock():
+                if self._hold is None:
+                    yield
+                    return
+
+    def stop_clock(self) -> None:
+        """Let the game stand still: no timer runs and `_next_step` waits. Players' own messages still count."""
+        self._hold = asyncio.Event()
+        self._cancel_auto_play_task()
+        self._cancel_turn_timer()
+        self._cancel_call_timer()
+        self._cancel_pending_ai_calls()
+
+    def restart_clock(self) -> None:
+        if self._hold is not None:
+            self._hold.set()
+            self._hold = None
+        self._start_call_timer()
+        self._on_turn_ready()
+
+    def _start_call_timer(self) -> None:
+        """Only 升级 has a time limit for calling."""
+
+    def _cancel_pending_ai_calls(self) -> None:
+        """Only 升级 has calls that wait."""
 
     @staticmethod
     def _cancel_other_task(task: Optional[asyncio.Task]) -> None:
@@ -274,6 +314,8 @@ class BaseConnectionManager:
         """Schedule auto-play (托管), 0.5s last-card auto-play, or turn timeout countdown."""
         self._cancel_auto_play_task()
         self._cancel_turn_timer()
+        if self.held:
+            return
         phase_val = self.room.phase.value if hasattr(self.room.phase, "value") else str(self.room.phase)
         if phase_val == "BURYING" and self.game_type == "shengji":
             d = self.room.dealer
@@ -474,6 +516,9 @@ class BaseConnectionManager:
             pass
 
     async def send_sync(self, conn_id: str) -> None:
+        if self.bot_table is not None and not self.bot_table.is_bot(conn_id):
+            await self._send_json(conn_id, self.bot_table.watched_state())
+            return
         token = self.conn_tokens.get(conn_id)
         seat = self.room.seat_of_token(token) if token else None
         reveal_all = self.conn_god.get(conn_id, False)
@@ -552,6 +597,8 @@ class BaseConnectionManager:
                 await self.broadcast_sync()
             else:
                 await self.send_sync(conn_id)
+            if self.bot_table is not None:
+                await self.bot_table.update_hold()
             return conn_id
 
     async def disconnect(self, conn_id: str) -> None:
@@ -560,6 +607,8 @@ class BaseConnectionManager:
                 return
             self.sockets.pop(conn_id, None)
             self.conn_god.pop(conn_id, None)
+            if self.bot_table is not None:
+                await self.bot_table.update_hold()
             token = self.conn_tokens.pop(conn_id, None)
             if not token or self.token_conns.get(token) != conn_id:
                 return
@@ -690,6 +739,8 @@ class ConnectionManager(BaseConnectionManager):
         async with self._get_lock():
             token = self.conn_tokens.get(conn_id)
             if not token:
+                return
+            if self.bot_table is not None and await self.bot_table.take(conn_id, msg):
                 return
             action_id = msg.get("actionId") if isinstance(msg.get("actionId"), str) else None
             frame_id = msg.get("frameId") if isinstance(msg.get("frameId"), int) else None
@@ -874,7 +925,7 @@ class ConnectionManager(BaseConnectionManager):
                     await asyncio.sleep(self.room.config.deal_card_delay)
             except asyncio.CancelledError:
                 return
-            async with self._get_lock():
+            async with self._next_step():
                 if self.room.frame_epoch != epoch or self.room.phase != GamePhase.DEALING:
                     return
                 seat, card, done = self.room.deal_one_card()
@@ -894,7 +945,7 @@ class ConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(self.room.config.end_showing_delay)
         except asyncio.CancelledError:
             return
-        async with self._get_lock():
+        async with self._next_step():
             if self.room.frame_epoch != epoch or self.room.phase != GamePhase.OPENING_PAUSE:
                 return
             self.room.begin_playing()
@@ -930,7 +981,7 @@ class ConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(self.room.config.last_round_delay)
         except asyncio.CancelledError:
             return
-        async with self._get_lock():
+        async with self._next_step():
             if self.room.frame_epoch != epoch or self.room.phase != GamePhase.ROUND_END:
                 return
             res = self.room.resolve_trick()
@@ -978,7 +1029,7 @@ class ConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(self.room.config.frame_end_delay)
         except asyncio.CancelledError:
             return
-        async with self._get_lock():
+        async with self._next_step():
             if self.room.frame_epoch != epoch or self.room.phase != GamePhase.FRAME_END:
                 return
             res = self.room.finish_frame()
@@ -1158,6 +1209,8 @@ class ShengjiConnectionManager(BaseConnectionManager):
         async with self._get_lock():
             token = self.conn_tokens.get(conn_id)
             if not token:
+                return
+            if self.bot_table is not None and await self.bot_table.take(conn_id, msg):
                 return
             action_id = msg.get("actionId") if isinstance(msg.get("actionId"), str) else None
             frame_id = msg.get("frameId") if isinstance(msg.get("frameId"), int) else None
@@ -1459,7 +1512,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
     def _start_call_timer(self) -> None:
         self._cancel_call_timer()
         timeout = getattr(self.room.config, "call_timeout", 15.0)
-        if timeout <= 0 or self.room.phase != SPhase.CALLING:
+        if timeout <= 0 or self.held or self.room.phase != SPhase.CALLING:
             return
         self.room.call_deadline_ts = time.time() * 1000.0 + timeout * 1000.0
         epoch = self.room.frame_epoch
@@ -1494,7 +1547,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                     await asyncio.sleep(self.room.config.deal_card_delay)
             except asyncio.CancelledError:
                 return
-            async with self._get_lock():
+            async with self._next_step():
                 if self.room.frame_epoch != epoch or self.room.phase != SPhase.DEALING:
                     return
                 seat, card, done = self.room.deal_one_card()
@@ -1519,7 +1572,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
         except asyncio.CancelledError:
             return
         if self.room.config.throw_fail_clear_delay > 0:
-            async with self._get_lock():
+            async with self._next_step():
                 if self.room.frame_epoch != epoch or self.room.phase != SPhase.THROW_FAILED:
                     return
                 self.room.clear_failed_throw()
@@ -1528,7 +1581,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(self.room.config.throw_fail_clear_delay)
             except asyncio.CancelledError:
                 return
-        async with self._get_lock():
+        async with self._next_step():
             if self.room.frame_epoch != epoch or self.room.phase != SPhase.THROW_FAILED:
                 return
             ev = self.room.commit_failed_throw()
@@ -1542,7 +1595,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(self.room.config.last_round_delay)
         except asyncio.CancelledError:
             return
-        async with self._get_lock():
+        async with self._next_step():
             if self.room.frame_epoch != epoch or self.room.phase != SPhase.ROUND_END:
                 return
             res = self.room.resolve_trick()
@@ -1591,7 +1644,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 await asyncio.sleep(self.room.config.frame_end_delay)
         except asyncio.CancelledError:
             return
-        async with self._get_lock():
+        async with self._next_step():
             if self.room.frame_epoch != epoch or self.room.phase != SPhase.FRAME_END:
                 return
             res = self.room.finish_frame()
@@ -1645,7 +1698,9 @@ def create_app(
     play_log_enabled: bool = False,
     play_log_dir: Optional[Path] = None,
     server_port: int = 0,
+    bot_delay_ms: int = 0,
 ) -> FastAPI:
+    """With `bot_delay_ms` > 0 four bots play each other and every page only watches (see bot_table.py)."""
     if isinstance(config, ShengjiConfig):
         game_type = "shengji"
     elif isinstance(config, GameConfig):
@@ -1682,17 +1737,32 @@ def create_app(
     app = FastAPI(title=title)
     app.state.manager = manager
 
+    @app.on_event("startup")
+    async def on_startup():
+        if bot_delay_ms > 0:
+            manager.bot_table = BotTable(manager, bot_delay_ms / 1000.0)
+            await manager.bot_table.open()
+
     @app.on_event("shutdown")
     async def on_shutdown():
         await manager.shutdown()
 
     @app.get("/")
     async def index():
+        return FileResponse(STATIC_DIR / "bot_table.html" if bot_delay_ms > 0 else index_file)
+
+    @app.get("/table")
+    async def table():
+        """The game page inside bot_table.html."""
         return FileResponse(index_file)
 
     @app.get("/health")
     async def health():
-        return manager.health_payload()
+        payload = manager.health_payload()
+        if manager.bot_table is not None:
+            watchers = manager.bot_table.watchers
+            payload.update(connections=watchers, botTable={"paused": manager.bot_table.paused, "watchers": watchers})
+        return payload
 
     @app.post("/admin/config")
     async def update_config(req: Request):
@@ -1791,6 +1861,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("-t", "--test-cards", type=int, default=0, help="DoubleHearts test mode cards per player (1-26)")
     p.add_argument("--grace", type=float, default=15.0, help="Reconnect grace seconds (default: 15)")
     p.add_argument("--turn-timeout", type=int, default=121, help="Turn timeout in seconds (1-120 active; >120 infinite)")
+    p.add_argument("--bots", type=int, default=0, metavar="MS",
+                   help="Four bots play each other, each move taking at least MS ms; pages only watch (default: off)")
     p.add_argument("--parent-pid", type=int, default=0, help="Auto-exit if parent manager PID terminates")
     return p.parse_args()
 
@@ -1849,12 +1921,15 @@ if __name__ == "__main__":
         _default_stdout_log(
             f"Config: decks={cfg.num_decks}, base={cfg.base_score}, exp={cfg.mult_exp}, get={cfg.mult_get}, grace={args.grace}s, turnTimeout={args.turn_timeout}s"
         )
+    if args.bots > 0:
+        _default_stdout_log(f"Four bots play each other, at least {args.bots} ms per move; the game stands still while nobody watches")
     run_app = create_app(
         cfg,
         game_type=args.game,
         disconnect_grace=args.grace,
         play_log_enabled=True,
         server_port=args.port,
+        bot_delay_ms=args.bots,
     )
     uv_cfg = uvicorn.Config(run_app, host=args.host, port=args.port, log_level="warning", access_log=False)
     uv_srv = uvicorn.Server(uv_cfg)

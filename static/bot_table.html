@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>4-Bot 对打</title>
+  <link rel="stylesheet" href="/static/css/bot_table.css" />
+</head>
+<body>
+  <aside id="panel">
+    <div class="row">
+      <strong id="title"></strong>
+      <span id="where"></span>
+    </div>
+    <div class="row">
+      <button type="button" id="pause" class="main"></button>
+      <button type="button" id="back-to-live"></button>
+      <select id="frame"></select>
+    </div>
+    <div class="row even">
+      <button type="button" id="prev-trick"></button>
+      <button type="button" id="prev-move"></button>
+      <button type="button" id="next-move"></button>
+      <button type="button" id="next-trick"></button>
+    </div>
+    <div id="tricks"></div>
+    <div id="hands"></div>
+  </aside>
+  <iframe id="table" title="table"></iframe>
+  <script src="/static/js/bot_table.js"></script>
+</body>
+</html>

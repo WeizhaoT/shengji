@@ -121,6 +121,7 @@ class InstanceConfig:
     get_mult: float = 0.4
     grace_seconds: float = 15.0
     turn_timeout: int = 121  # >120 => infinite
+    bot_delay_ms: int = 0  # >0: four bots play each other, each move taking at least this long; pages only watch
 
     def to_command(self) -> List[str]:
         cmd = [
@@ -151,6 +152,8 @@ class InstanceConfig:
                     str(self.get_mult),
                 ]
             )
+        if self.bot_delay_ms > 0:
+            cmd.extend(["--bots", str(self.bot_delay_ms)])
         return cmd
 
     def to_prefs(self) -> dict:
@@ -341,6 +344,7 @@ class ServerInstance:
             "getMult": self.config.get_mult,
             "graceSeconds": self.config.grace_seconds,
             "turnTimeout": self.config.turn_timeout,
+            "botDelayMs": self.config.bot_delay_ms,
             "alive": alive,
             "pid": self.pid,
             "status": self.status,
@@ -372,6 +376,13 @@ class InstanceManager:
                 return start
         return port
 
+    def free_port(self, start: int) -> int:
+        """`start`, or the first port after it that no instance has and nothing listens on."""
+        port = self.suggest_next_port(start)
+        while port < 65535 and not is_port_free(port):
+            port = self.suggest_next_port(port + 1)
+        return port
+
     def list_instances(self) -> List[ServerInstance]:
         with self._lock:
             return list(self.instances.values())
@@ -391,6 +402,7 @@ class InstanceManager:
         grace_seconds: float = 15.0,
         turn_timeout: int = 121,
         name: str = "",
+        bot_delay_ms: int = 0,
     ) -> Tuple[Optional[ServerInstance], Optional[str]]:
         with self._lock:
             for existing in self.instances.values():
@@ -410,6 +422,7 @@ class InstanceManager:
                 get_mult=get_mult,
                 grace_seconds=grace_seconds,
                 turn_timeout=turn_timeout,
+                bot_delay_ms=bot_delay_ms,
             )
             inst = ServerInstance(cfg)
             self.instances[iid] = inst
@@ -464,6 +477,9 @@ def _validate_payload(body: dict) -> dict:
     turn_timeout = int(body.get("turn_timeout", 121))
     if turn_timeout < 0:
         raise ValueError("Turn timeout must be >= 0 (>120 = infinite).")
+    bot_delay_ms = int(body.get("bot_delay_ms", 0))
+    if not (0 <= bot_delay_ms <= 60000):
+        raise ValueError("Bot delay must be between 0 and 60000 ms.")
     base_score = int(body.get("base_score", 10)) if game_type == "double_hearts" else 10
     exp_mult = float(body.get("exp_mult", 0.4)) if game_type == "double_hearts" else 0.4
     get_mult = float(body.get("get_mult", 0.4)) if game_type == "double_hearts" else 0.4
@@ -479,6 +495,7 @@ def _validate_payload(body: dict) -> dict:
         "base_score": base_score,
         "exp_mult": exp_mult,
         "get_mult": get_mult,
+        "bot_delay_ms": bot_delay_ms,
     }
 
 
@@ -523,6 +540,7 @@ def discover_external_servers(managed_pids: set[int], lan_ip: str) -> List[dict]
         num_decks = int(_flag(r"(?:-d|--decks)[=\s]+(\d+)", "2"))
         turn_timeout = int(_flag(r"--turn-timeout[=\s]+(\d+)", "121"))
         grace = float(_flag(r"--grace[=\s]+([0-9.]+)", "15"))
+        bot_delay_ms = int(_flag(r"--bots[=\s]+(\d+)", "0"))
 
         health = None
         status = "Running"
@@ -548,6 +566,7 @@ def discover_external_servers(managed_pids: set[int], lan_ip: str) -> List[dict]
                 "getMult": 0.4,
                 "graceSeconds": grace,
                 "turnTimeout": turn_timeout,
+                "botDelayMs": bot_delay_ms,
                 "alive": True,
                 "external": True,
                 "pid": pid,
@@ -640,6 +659,8 @@ def create_manager_app(on_shutdown_request=None) -> FastAPI:
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         start_now = bool(body.get("start_now", False))
+        if parsed["bot_delay_ms"] > 0:
+            parsed["port"] = manager.free_port(parsed["port"])  # opened with one click: any port will do
         inst, err = manager.add_instance(**parsed)
         if err or inst is None:
             return JSONResponse({"error": err or "Cannot create instance"}, status_code=400)
@@ -663,6 +684,7 @@ def create_manager_app(on_shutdown_request=None) -> FastAPI:
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         old_cfg = inst.config
+        parsed["bot_delay_ms"] = old_cfg.bot_delay_ms  # who plays does not change
         new_cfg = InstanceConfig(instance_id=iid, **parsed)
         ok, err = manager.update_instance(iid, new_cfg)
         if not ok:
@@ -746,6 +768,7 @@ def create_manager_app(on_shutdown_request=None) -> FastAPI:
                 num_decks=ext["numDecks"],
                 grace_seconds=ext["graceSeconds"],
                 turn_timeout=ext["turnTimeout"],
+                bot_delay_ms=ext["botDelayMs"],
                 name=f"Adopted ({ext['port']})",
             )
             if err or inst is None:

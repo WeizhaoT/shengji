@@ -319,6 +319,7 @@
         <div style="display:flex; gap:8px; margin-left:auto;">
           <button class="btn btn-light" id="btn-add" type="button">Add Only</button>
           <button class="btn btn-green" id="btn-add-start" type="button">Add &amp; Start</button>
+          <button class="btn btn-primary" id="btn-bots" type="button" title="启动一个只有 4 个 bot 的服务器，并打开一个观战页：可看全部手牌、点头像换视角、暂停、回放每一墩">4-Bot 测试服</button>
         </div>
       </div>
       <div id="sj-note" style="display:none; margin-top:8px; font-size:12px; color:var(--teal); font-weight:600;">
@@ -533,7 +534,9 @@
       })[ch]);
     }
 
-    async function createInstance(startNow) {
+    const BOT_DELAY_MS = 1200; // what a bot's move takes at least
+
+    async function createInstance(startNow, botDelayMs = 0) {
       try {
         const payload = {
           game_type: $("c-game").value,
@@ -545,6 +548,7 @@
           base_score: Number($("c-base").value),
           exp_mult: Number($("c-exp").value),
           get_mult: Number($("c-get").value),
+          bot_delay_ms: botDelayMs,
           start_now: startNow,
         };
         const res = await api("POST", "/api/instances", payload);
@@ -553,13 +557,37 @@
         selectedId = res.instance.id;
         showToast(startNow ? `已创建并启动 ${res.instance.name}` : `已创建 ${res.instance.name}`);
         await refreshState();
+        return res.instance;
       } catch (err) {
         showToast(err.message, true);
+        return null;
       }
+    }
+
+    /** Start a server on which four bots play each other, and open the one page that watches them. */
+    async function openBotTable() {
+      // Open the page now and fill it later: a browser blocks a page that is opened only after a wait.
+      const page = window.open("about:blank", "_blank");
+      if (page) page.document.body.textContent = "正在启动 4-Bot 测试服…";
+      const created = await createInstance(true, BOT_DELAY_MS);
+      let inst = created;
+      for (let i = 0; inst && inst.status !== "Running" && inst.status !== "Error" && i < 60; i++) {
+        await new Promise((done) => setTimeout(done, 400));
+        await refreshState();
+        inst = state.instances.find((x) => x.id === created.id);
+      }
+      if (inst && inst.status === "Running") {
+        if (page) page.location = inst.localUrl;
+        else showToast("浏览器拦截了新页面：请点该实例的 Open", true);
+        return;
+      }
+      if (page) page.close();
+      if (created) showToast(`启动失败：${(inst && inst.lastError) || "请看 Process Log"}`, true);
     }
 
     $("btn-add").addEventListener("click", () => createInstance(false));
     $("btn-add-start").addEventListener("click", () => createInstance(true));
+    $("btn-bots").addEventListener("click", openBotTable);
 
     function openConfigModal(inst) {
       editingId = inst.id;
@@ -645,12 +673,13 @@
       tbody.innerHTML = insts.map((inst) => {
         const tt = inst.turnTimeout >= 1 && inst.turnTimeout <= 120 ? inst.turnTimeout : "∞";
         const selCls = inst.id === selectedId ? "selected" : "";
+        const botTag = inst.botDelayMs > 0 ? `<span class="ext-badge" style="background:#ede9fe;color:#5b21b6;border-color:#c4b5fd;">4-Bot</span>` : "";
         const extTag = inst.external ? `<span class="ext-badge">外部/旧版</span>` : "";
         const pendingTag = (inst.health && inst.health.pendingConfig) ? `<span class="ext-badge" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd;">待下局生效</span>` : "";
         return `
           <tr class="${selCls}" data-id="${inst.id}">
             <td class="mono">${escapeHtml(inst.id)}</td>
-            <td><strong>${escapeHtml(inst.name)}</strong>${extTag}${pendingTag}</td>
+            <td><strong>${escapeHtml(inst.name)}</strong>${botTag}${extTag}${pendingTag}</td>
             <td>${escapeHtml(GAME_SHORT[inst.gameType] || inst.gameType)}</td>
             <td class="mono">${inst.port}</td>
             <td class="mono">${tt}</td>
@@ -667,8 +696,8 @@
                 <button class="btn btn-light btn-sm" data-act="restart" data-id="${inst.id}">${inst.external ? "接管重启" : "Restart"}</button>
                 <button class="btn btn-light btn-sm" data-act="config" data-id="${inst.id}" ${inst.external ? "disabled" : ""}>Config</button>
                 <button class="btn btn-teal btn-sm" data-act="open" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""}>Open</button>
-                <button class="btn btn-light btn-sm" data-act="god" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""} title="仅限服务器本机查看全部手牌">上帝模式</button>
-                <button class="btn btn-primary btn-sm" data-act="bot" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""}>添加测试Bot</button>
+                ${inst.botDelayMs > 0 ? "" : `<button class="btn btn-light btn-sm" data-act="god" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""} title="仅限服务器本机查看全部手牌">上帝模式</button>
+                <button class="btn btn-primary btn-sm" data-act="bot" data-id="${inst.id}" ${!inst.alive ? "disabled" : ""}>添加测试Bot</button>`}
                 <button class="btn btn-light btn-sm" data-act="copy" data-id="${inst.id}">Copy</button>
                 <button class="btn btn-red btn-sm" data-act="remove" data-id="${inst.id}" ${inst.external ? "disabled" : ""}>Remove</button>
               </div>

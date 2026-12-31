@@ -35,6 +35,11 @@
     if (tok) sessionStorage.setItem(TOKEN_KEY, tok);
   }
 
+  // Set when this page is shown inside bot_table.html: four bots play and we only watch. That page decides
+  // whose place we see the table from, and whether we see it live or an earlier trick.
+  const watch = window.frameElement ? window.parent.BotTable || null : null;
+  if (watch) document.documentElement.classList.add("watching");
+
   // ==================== CLIENT STATE ====================
   let ws = null;
   let reconnectTimer = null;
@@ -1069,10 +1074,10 @@
         return `<div class="dh-end-sb-row"><span class="dh-end-sb-name">${s ? escapeHtml(s.name) : idx}</span><span class="dh-end-sb-num${totalScores[idx] === bestTotal ? " win" : ""}">${totalScores[idx]}</span><span class="dh-end-sb-num${f === bestFrame ? " win" : ""}">${fStr}</span></div>`;
       }).join("");
       const meReady = state.yourSeat !== null && state.seats[state.yourSeat] && state.seats[state.yourSeat].ready;
-      const readyLabel = meReady ? (lang === "zh" ? "已准备" : "Ready!") : (lang === "zh" ? "准备下一局" : "Ready");
+      const readyLabel = watch ? (lang === "zh" ? "下一局" : "Next frame") : meReady ? (lang === "zh" ? "已准备" : "Ready!") : (lang === "zh" ? "准备下一局" : "Ready");
       centerBox.innerHTML = `<div class="dh-end-sb-title">${escapeHtml(t.scoreboardTitle)}</div><div class="dh-end-sb-table">${hdrHtml}${rowsHtml}</div><button type="button" id="dh-end-sb-ready-btn" class="dh-end-sb-ready" ${meReady ? "disabled" : ""}>${readyLabel}</button>`;
       const rb = $("dh-end-sb-ready-btn");
-      if (rb) rb.onclick = () => sendAction("READY", {});
+      if (rb) rb.onclick = () => (watch ? watch.next() : sendAction("READY", {}));
     }
   }
 
@@ -1179,7 +1184,7 @@
           img.classList.remove("hidden");
         }
       }
-      if (!state.myTradeSubmitted) {
+      if (!state.myTradeSubmitted && !watch) {
         passLabel.querySelector(".lwbg-text").textContent = t.passingHint;
         passLabel.classList.remove("hidden");
       }
@@ -1200,7 +1205,7 @@
           }
         }
       }
-      if (phase === "EXHIBITING" && state.yourSeat !== null && !state.seats[state.yourSeat]?.hasShown) {
+      if (phase === "EXHIBITING" && !watch && state.yourSeat !== null && !state.seats[state.yourSeat]?.hasShown) {
         const flags = getHandExposableFlags();
         const cfg = state.config;
         const msg = pendingErrHtml || getExposureHint(lang, flags, cfg.multGet, cfg.multExp);
@@ -1244,7 +1249,7 @@
   // ==================== HAND PANEL ====================
   function currentButtonMode() {
     const me = state.yourSeat !== null ? state.seats[state.yourSeat] : null;
-    if (!me) return "NONE";
+    if (!me || watch) return "NONE";
     if (state.phase === "LOBBY" || state.phase === "READY_CHECK") {
       return me.ready ? "NONE" : "READY";
     }
@@ -1332,7 +1337,7 @@
   }
 
   function canPreselectPlay() {
-    if (state.phase !== "PLAYING") return false;
+    if (watch || state.phase !== "PLAYING") return false;
     if (state.yourSeat === null || state.yourSeat === undefined) return false;
     if (state.currentTurn === state.yourSeat) return false;
     if (!state.myHand || state.myHand.length === 0) return false;
@@ -1388,7 +1393,7 @@
       maskSet = new Set(hand.filter((c) => C.isExposable(c)).map((c) => c.id));
     } else if (cardMode === "TRADE") {
       maskSet = selectedCardIds.size < 3 ? new Set(hand.map((c) => c.id)) : new Set();
-    } else if (state.phase === "PLAYING" || state.phase === "ROUND_END") {
+    } else if (!watch && (state.phase === "PLAYING" || state.phase === "ROUND_END")) {
       maskSet = new Set(); // dimmed while waiting for first lead / after playing / round end
     }
 
@@ -1919,6 +1924,7 @@
       localStorage.setItem("dh_lang", lang);
       applyStaticI18n();
       render();
+      if (watch) watch.refresh();
     });
   });
 
@@ -1945,7 +1951,16 @@
     }, 5000);
   }
 
+  function showWatched(seen) {
+    state = seen;
+    render();
+  }
+
   function handleServerMessage(msg) {
+    if (watch && (msg.type === "SYNC" || msg.type === "REPLAY")) {
+      watch.receive(msg);
+      return;
+    }
     switch (msg.type) {
       case "WELCOME":
         setToken(msg.token);
@@ -2290,6 +2305,20 @@
     godHeader.addEventListener("pointercancel", endDrag);
   }
   setInterval(updateDhAutoAndTimer, 200);
+  if (watch) {
+    playerEls.forEach((el, rel) => {
+      el.querySelector(".player-avatar").addEventListener("click", () => watch.look((state.yourSeat + rel) % 4));
+    });
+    watch.attach({
+      window,
+      lang: () => lang,
+      send: (msg) => ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg)),
+      show: showWatched,
+      sorted: (cards) => C.sortCards(cards),
+      suit: (card) => C.suitOf(card),
+      trump: () => false,
+    });
+  }
 
   applyStaticI18n();
   renderWelcome();

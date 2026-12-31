@@ -1,0 +1,199 @@
+/* The page around the game when four bots play: controls and all hands on the left, the table on the right. */
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  background: #0f172a;
+  color: #e2e8f0;
+  font: 13px/1.4 "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans GB", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+}
+
+#panel {
+  flex: 0 0 396px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+  border-right: 1px solid #334155;
+}
+
+#table {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.row.even > * {
+  flex: 1 1 0;
+}
+
+#title {
+  font-size: 15px;
+}
+#where {
+  margin-left: auto;
+  color: #fde68a;
+  font-weight: 600;
+}
+
+button, select {
+  font: inherit;
+  color: inherit;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+button:hover:enabled, select:hover {
+  border-color: #facc15;
+}
+button:active:enabled {
+  background: #334155;
+}
+button:disabled {
+  opacity: 0.4;
+}
+button.main {
+  flex: 1 1 0;
+  background: #1d4ed8;
+  border-color: #3b82f6;
+  color: #fff;
+  font-weight: 600;
+}
+.stopped button.main {
+  background: #15803d;
+  border-color: #22c55e;
+}
+#frame {
+  flex: 0 0 96px;
+}
+
+/* One button per trick */
+#tricks {
+  display: grid;
+  grid-template-columns: repeat(13, 1fr);
+  gap: 3px;
+}
+#tricks button {
+  padding: 2px 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#tricks button.now {
+  background: #facc15;
+  border-color: #facc15;
+  color: #111827;
+  font-weight: 700;
+}
+
+/* All four hands */
+#hands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hand {
+  padding: 5px 7px 6px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+}
+.hand.seat:hover {
+  border-color: #94a3b8;
+}
+.hand.me {
+  border-color: #facc15;
+}
+.hand-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.hand-head .dir {
+  padding: 0 5px;
+  border: 1px solid #ca8a04;
+  border-radius: 4px;
+  color: #fde68a;
+  font-size: 11px;
+}
+.hand-head .tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #facc15;
+  color: #111827;
+  font-size: 11px;
+}
+.hand-head .count {
+  margin-left: auto;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 400;
+}
+.team {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.team.a { background: #3b82f6; }
+.team.b { background: #f97316; }
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 3px;
+  min-height: 50px;
+  padding-left: 18px;
+}
+.cards span {
+  position: relative;
+  width: 36px;
+  height: 50px;
+  margin-left: -18px;
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.cards span.gap {
+  margin-left: -12px;
+}
+.cards span.shown {
+  box-shadow: 0 0 0 2px #facc15;
+}
+.cards span:hover {
+  transform: translateY(-4px);
+}
+.cards img {
+  display: block;
+  width: 36px;
+  height: 50px;
+  border-radius: 4px;
+}
+.cards span.trump::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #dc2626;
+  box-shadow: 0 0 0 1px #fff;
+}
