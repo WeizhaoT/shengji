@@ -8,7 +8,8 @@
  *   - Having winners to cash makes the next lead worth more.
  *
  * The rule uses only what the seat may know. test_sj_v10.py checks that its plays are legal and that tricks go to the seat
- * the engine names.
+ * the engine names. With `end_cards` (shengji_ai_v12.py) the last tricks are solved instead, with all cards seen. sj_playout_net.c
+ * includes this file with NETWORK defined: then a small network plays.
  *
  * A card is its index in v4._build_alias_tables (0..53). P: WEIGHTS of shengji_ai_v10.py in the order of the enum. vo: bit masks
  * of the suits a seat is known to lack. rem: copies of each face not yet played. top: highest order left in each suit.
@@ -27,6 +28,9 @@ typedef struct {
     V h[4];
     int vo[4], top[5], rem[54];
     int left[5][20], out[5]; /* cards not yet played: by suit and order, by suit */
+#ifdef NETWORK
+    float own[4][MAX1], all[MAX1], buried[MAX1]; /* what the hands add to the network's first layer */
+#endif
 } St;
 /* Rare cases with three cards or more are decided by Python: kind 0 trick winner, 1 pairs owed (own pairs, led pairs).
  */
@@ -99,6 +103,7 @@ enum { /* in card points unless it says a chance */
     l_single,  /* low lead that empties a suit while I hold trumps */
     l_low_out, /* low side lead: cards of the suit still out */
     l_dl_low,  /* low side lead by the dealer's team */
+    end_cards, /* from this many cards in hand on (at most 4) the deal is solved instead of played by the rule; 0: never */
 };
 static int winner(const Mv *t, int n) {
     const Mv *L = t;
@@ -653,6 +658,18 @@ static void follow_one(const St *s, int seat, const Mv *t, int nt, int kp, const
     }
     one(o, bc);
 }
+#ifdef NETWORK
+#include "sj_playout_net.h"
+#elif defined TABLES
+#include "sj_tables.h"
+#define net_start(s)
+#define net_remove(s, seat, card)
+#define net_pick(s, seat, t, nt, score, o, value) table_pick(s, seat, t, nt, dt, kp, score, o)
+#else
+#define net_start(s)
+#define net_remove(s, seat, card)
+#define net_pick(s, seat, t, nt, score, o, value) 0
+#endif
 static void pick(const St *s, int seat, const Mv *t, int nt, int dt, int kp, const double *P, Mv *o) {
     if (!nt)
         lead(s, seat, dt, kp, P, o);
@@ -665,6 +682,7 @@ static void consume(St *s, int seat, const Mv *m) {
     V *h = &s->h[seat];
     for (int i = 0; i < m->n; i++) {
         int a = m->c[i], j = 0;
+        net_remove(s, seat, a);
         while (h->c[j] != a)
             j++;
         memmove(h->c + j, h->c + j + 1, 2 * (h->n - j - 1));
@@ -683,6 +701,164 @@ static void consume(St *s, int seat, const Mv *m) {
         }
     }
 }
+/* The last tricks of a deal, solved: every seat sees all cards and plays its best. With at most four cards a hand there is no choice
+ * in answering a tractor, so the rules for that are not needed. */
+#define END 4
+typedef struct {
+    int n;
+    short c[END]; /* sorted by face */
+} Few;
+static int kitty_factor(const Mv *led) { /* kitty_multiplier in shengji_engine.py, for at most four cards */
+    short p[20], tc[40];
+    int m = pairs(led->c, led->n, p);
+    return m > 1 && tractor(p, m, tc) ? 8 : m ? 4 : 2;
+}
+static int few_leads(const Few *h, int seat, Mv *out) {
+    const Few *me = &h[seat];
+    int k = 0;
+    for (int i = 0; i < me->n; i++) {
+        int a = me->c[i];
+        if (i && me->c[i - 1] == a)
+            continue;
+        if (i + 1 < me->n && me->c[i + 1] == a)
+            two(&out[k++], a);
+        one(&out[k++], a);
+    }
+    for (int e = 0; e < 5; e++) { /* a tractor, and everything in a suit that nobody can beat */
+        short in[END], p[20], tc[40];
+        int m = 0, top1 = -1, top2 = -1;
+        for (int i = 0; i < me->n; i++)
+            if (ES[me->c[i]] == e)
+                in[m++] = me->c[i];
+        if (m < 2)
+            continue;
+        int np = pairs(in, m, p), run = np > 1 ? tractor(p, np, tc) : 0;
+        if (run) {
+            out[k].n = run;
+            memcpy(out[k++].c, tc, 2 * run);
+        }
+        for (int q = 1; q < 4; q++) {
+            const Few *o = &h[(seat + q) & 3];
+            for (int i = 0; i < o->n; i++)
+                if (ES[o->c[i]] == e) {
+                    if (OR[o->c[i]] > top1)
+                        top1 = OR[o->c[i]];
+                    if (i + 1 < o->n && o->c[i + 1] == o->c[i] && OR[o->c[i]] > top2)
+                        top2 = OR[o->c[i]];
+                }
+        }
+        Mv *t = &out[k];
+        int parts = 0;
+        t->n = 0;
+        for (int i = 0; i < m; i++) {
+            int same = i + 1 < m && in[i + 1] == in[i];
+            if (same && OR[in[i]] >= top2) {
+                t->c[t->n++] = in[i];
+                t->c[t->n++] = in[i++];
+                parts++;
+            } else if (OR[in[i]] >= top1) {
+                t->c[t->n++] = in[i];
+                parts++;
+            }
+        }
+        k += parts > 1 && t->n != run;
+    }
+    return k;
+}
+static int few_answers(const Few *me, const Mv *led, Mv *out) {
+    int need = led->n, ls = ES[led->c[0]], in = 0, own = 0, k = 0;
+    short p[20], q[20], cs[END];
+    for (int i = 0; i < me->n; i++)
+        if (ES[me->c[i]] == ls)
+            cs[in++] = me->c[i];
+    own = pairs(cs, in, p);
+    if (in >= need) {
+        int asked = pairs(led->c, need, q);
+        own = own < asked ? own : asked;
+    } else
+        own = 0;
+    for (int set = 1; set < 1 << me->n; set++) {
+        Mv *m = &out[k];
+        int f = 0, ok = 1;
+        m->n = 0;
+        for (int i = 0; i < me->n && ok; i++) {
+            if (set >> i & 1) {
+                m->c[m->n++] = me->c[i];
+                f += ES[me->c[i]] == ls;
+            } else
+                ok = !(i + 1 < me->n && me->c[i + 1] == me->c[i] && set >> (i + 1) & 1); /* of two equal cards the first one */
+        }
+        if (ok && m->n == need && f == (in < need ? in : need) && (!own || pairs(m->c, need, q) >= own))
+            k++;
+    }
+    return k;
+}
+/* The defenders' points at the end, kitty included; they want many, the dealer's team few. */
+static int solve_few(const Few *h, Mv *t, int nt, int cur, int dt, int kp, int ds, int lo, int hi) {
+    Mv moves[24], fresh[4];
+    int over = 0;
+    while (nt < 4 && h[cur].n == 1 && (!nt || t[0].n == 1)) { /* the last trick plays itself */
+        one(&t[nt], h[cur].c[0]);
+        t[nt++].s = cur;
+        cur = (cur + 1) & 3;
+        over = 1;
+    }
+    if (nt == 4) {
+        int w = winner(t, 4);
+        over |= !h[w].n;
+        if ((w & 1) != dt) {
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < t[i].n; j++)
+                    ds += PT[t[i].c[j]];
+            if (over)
+                ds += kp * kitty_factor(t);
+        }
+        if (over)
+            return ds;
+        cur = w;
+        nt = 0;
+        t = fresh; /* the caller still needs the old trick */
+    }
+    int n = nt ? few_answers(&h[cur], t, moves) : few_leads(h, cur, moves), up = (cur & 1) != dt, best = up ? -1 : 1 << 20;
+    for (int i = 0; i < n; i++) {
+        Few g[4];
+        memcpy(g, h, sizeof g);
+        Few *me = &g[cur];
+        for (int j = 0; j < moves[i].n; j++) {
+            int k = 0;
+            while (me->c[k] != moves[i].c[j])
+                k++;
+            memmove(me->c + k, me->c + k + 1, 2 * (me->n - k - 1));
+            me->n--;
+        }
+        moves[i].s = cur;
+        t[nt] = moves[i];
+        int v = solve_few(g, t, nt + 1, (cur + 1) & 3, dt, kp, ds, lo, hi);
+        if (up ? v > best : v < best)
+            best = v;
+        if (up && best > lo)
+            lo = best;
+        if (!up && best < hi)
+            hi = best;
+        if (lo >= hi)
+            break;
+    }
+    return best;
+}
+static int solve_end(const St *s, const Mv *trick, int nt, int cur, int dt, int kp, int ds) {
+    Few h[4];
+    Mv t[4];
+    int key[54];
+    memcpy(t, trick, sizeof(Mv) * nt);
+    for (int a = 0; a < 54; a++)
+        key[a] = a;
+    for (int i = 0; i < 4; i++) {
+        h[i].n = s->h[i].n;
+        memcpy(h[i].c, s->h[i].c, 2 * h[i].n);
+        isort(h[i].c, h[i].n, key);
+    }
+    return solve_few(h, t, nt, cur, dt, kp, ds, -1, 1 << 20);
+}
 /* Seat `seat` plays `root` (or, with nroot 0, what the rule plays); then the rule plays to the end.
  Returns the defenders' points; the last lead goes to `last` (for the kitty multiplier, done by the caller). */
 int playout(const Trump *trump, const short *hands, const int *nhand, const int *nt0, const int *tseat, const int *tlen,
@@ -700,6 +876,7 @@ int playout(const Trump *trump, const short *hands, const int *nhand, const int 
     memcpy(s.rem, rem, sizeof s.rem);
     memcpy(s.top, top, sizeof s.top);
     count(&s);
+    net_start(&s);
     Mv t[4];
     int nt = *nt0;
     q = tcards;
@@ -713,12 +890,16 @@ int playout(const Trump *trump, const short *hands, const int *nhand, const int 
     *lw = seat;
     *nlast = 0;
     while (s.h[cur].n) {
+        if (!first && s.h[cur].n <= P[end_cards]) {
+            *nlast = 0; /* the kitty is already counted */
+            return solve_end(&s, t, nt, cur, dt, kp, ds);
+        }
         Mv *m = &t[nt];
         if (first) {
             m->n = nroot;
             memcpy(m->c, root, 2 * nroot);
             first = 0;
-        } else
+        } else if (!net_pick(&s, cur, t, nt, ds, m, 0))
             pick(&s, cur, t, nt, dt, kp, P, m);
         m->s = cur;
         if (nt) {

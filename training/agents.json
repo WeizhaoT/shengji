@@ -5,7 +5,7 @@
   "dh_v3": "module:dh_ai_v3",
   "dh_previous": "blend:models/dh_net.npz?w=0.5",
   "dh_classic": "module:dh_ai_v2",
-  "sj_best": "module:shengji_ai_net",
-  "sj_previous": "module:shengji_ai_v9",
-  "sj_classic": "module:shengji_ai_v10"
+  "sj_best": "module:shengji_ai_v15",
+  "sj_previous": "module:shengji_ai_net",
+  "sj_classic": "module:shengji_ai_v15_classic"
 }

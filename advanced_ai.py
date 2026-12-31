@@ -21,6 +21,7 @@ Features:
 """
 from __future__ import annotations
 
+import importlib
 import math
 import os
 import random
@@ -1813,12 +1814,14 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
     return dh_ai_v2.ai_dh_expose(room, seat)
 
 
-# Keep Shengji AIs coexisting (v1, v2, v5, v6, v8, v9, v10, net); default to net (shengji_ai_net), the strongest: v10's search with a network.
-# Set SHENGJI_BOT_VERSION=v10 for shengji_ai_v10, the strongest without a network, v9 for the previous default, or v1, v2, v5, v6, v8 for earlier implementations.
-SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "net").strip().lower()
+# Shengji AIs side by side. The default is v15 (shengji_ai_v15): sampled deals played out by small networks, a searched kitty, and the opinion of
+# a large network. SHENGJI_BOT_VERSION=v15_classic is v15 without the large network, the strongest that needs no numpy; net (shengji_ai_net) and
+# v9 are the two defaults before it; v10, v8, v6, v5, v2 and v1 are older still.
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v15").strip().lower()
+_SJ_SEARCH = {"v15": "shengji_ai_v15", "v15_classic": "shengji_ai_v15_classic", "net": "shengji_ai_net", "v10": "shengji_ai_v10", "v9": "shengji_ai_v9"}
 if SHENGJI_BOT_VERSION == "v2":
     import shengji_bot as _sj
-elif SHENGJI_BOT_VERSION in ("v8", "v9", "v10", "net"):
+elif SHENGJI_BOT_VERSION == "v8" or SHENGJI_BOT_VERSION in _SJ_SEARCH:
     import shengji_ai_v8 as _sj
 elif SHENGJI_BOT_VERSION == "v6":
     import shengji_ai_v6 as _sj
@@ -1827,19 +1830,17 @@ elif SHENGJI_BOT_VERSION == "v5":
 elif SHENGJI_BOT_VERSION == "v1":
     import shengji_ai as _sj
 else:
-    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, v6, v8, v9, v10, or net")
+    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, v6, v8, v9, v10, net, v15_classic, or v15")
 
 ai_sj_call = _sj.ai_sj_call
 ai_sj_bury = _sj.ai_sj_bury
 ai_sj_play = _sj.ai_sj_play
-if SHENGJI_BOT_VERSION == "v9":
-    from shengji_ai_v9 import ai_sj_play
-elif SHENGJI_BOT_VERSION == "v10":
-    from shengji_ai_v10 import ai_sj_play
-elif SHENGJI_BOT_VERSION == "net":
+if SHENGJI_BOT_VERSION in _SJ_SEARCH:  # imported when first used: the loader of the networks needs this module
+    def ai_sj_bury(room, seat):
+        return importlib.import_module(_SJ_SEARCH[SHENGJI_BOT_VERSION]).ai_sj_bury(room, seat)
+
     def ai_sj_play(room, seat, time_budget_s=2.2, max_iters=None):
-        import shengji_ai_net  # its loader needs this module, so not at the top
-        return shengji_ai_net.ai_sj_play(room, seat, time_budget_s, max_iters)
+        return importlib.import_module(_SJ_SEARCH[SHENGJI_BOT_VERSION]).ai_sj_play(room, seat, time_budget_s, max_iters)
 clone_sj_view_for_ai = _sj.clone_sj_view_for_ai
 decode_partner_signals = _sj.decode_partner_signals
 _sj_lead_candidates = _sj._sj_lead_candidates

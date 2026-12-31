@@ -153,11 +153,11 @@ def _planned_answers(room, seat):
     return [p for p in _add([], out) if validate_shengji_follow(hand, p, lead, ts, tr) is None]
 
 
-def legal_plays(room, seat: int, more: bool = False) -> List[list]:
+def legal_plays(room, seat: int, more: bool = False, sure_throws: bool = False) -> List[list]:
     """Lists of card objects, no two with the same cards; v8's own come first. more: also throws that will probably stand and more
-    ways to answer three or more cards (shengji_ai_v10)."""
+    ways to answer three or more cards (shengji_ai_v10). sure_throws: never a throw that a card still out could beat (shengji_ai_v11)."""
     if room.lead_cards:
         plays = _add([list(p) for p in v8._sj_follow_candidates_v2(room, seat)], _answers(room, seat))
         return _add(plays, _planned_answers(room, seat)) if more and len(room.lead_cards) > 2 else plays
     plays = _add([list(p) for p in v8._sj_lead_candidates(room, seat)], _leads(room, seat))
-    return _add(plays, _likely_throws(room, seat)) if more else plays
+    return _add(plays, _likely_throws(room, seat)) if more and not sure_throws else plays

@@ -28,13 +28,20 @@
     "best": {
       "file": "models/sj_net_v10.npz",
       "sha256": "dbbb160b45e803b6e9d5682650094402756dc8277f80721e855345b88ad376e7",
-      "result": "+0.117 ± 0.028 levels per hand against classic (300 new dev deals, both seatings, 1 s per play, 2026-12-30); +0.127 ± 0.030 at 0.15 s (300 other new dev deals)"
+      "result": "+0.258 ± 0.027 levels per hand against previous (400 new dev deals, both seatings, 1.2 s per play, 2026-12-31); +0.061 ± 0.018 against shengji_ai_v14 (800 other new dev deals)"
     },
     "classic": {
-      "result": "+0.063 ± 0.029 levels per hand against previous (300 new dev deals, both seatings, 0.35 s per play on an Apple M4, 2026-12-30)"
+      "result": "+0.050 ± 0.029 levels per hand against shengji_ai_v14_classic (300 new dev deals, both seatings, 0.6 s per play on an Apple M4, 2026-12-31), which had +0.138 ± 0.027 against shengji_ai_v10 (300 other new dev deals, 1 s)"
     },
     "previous": {
-      "result": "+0.107 ± 0.028 levels per hand against shengji_ai_v8 (300 new dev deals, both seatings, 0.6 s per play; no measurable difference at 0.15 s)"
+      "file": "models/sj_net_v10.npz",
+      "sha256": "dbbb160b45e803b6e9d5682650094402756dc8277f80721e855345b88ad376e7",
+      "result": "+0.117 ± 0.028 levels per hand against shengji_ai_v10, the same search without the network (300 new dev deals, both seatings, 1 s per play, 2026-12-30); +0.127 ± 0.030 at 0.15 s (300 other new dev deals)"
+    },
+    "playout": {
+      "file": "models/sj_playout_net.npz",
+      "sha256": "3442a21955bd2985ea219fd3c406bcd9eba9480c06bcb16bd3d59b3512980891",
+      "result": "only for shengji_ai_v13.py: +0.080 ± 0.025 levels per hand against shengji_ai_v12 with v10's rule in the playouts (400 new dev deals, 2026-12-30)"
     }
   }
 }

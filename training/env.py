@@ -9,7 +9,8 @@ An agent spec is `name[:argument][?key=value&key=value]`:
   current[?worlds=48]           DoubleHearts AI version 1 (advanced_ai.py), only to compare with old results; the baseline is now @dh_classic
   current[?sec=0.15|iters=N]    Shengji AI v6, the fixed baseline for sj
   module:dh_ai_v2[?worlds=300]  DoubleHearts AI version 2, search without a network, the fixed baseline: improve it in a new module, not in place
-  module:NAME[?sec=..]          any other module with the same functions, e.g. module:shengji_ai_v7
+  module:NAME[?sec=..]          any other module with the same functions, e.g. module:shengji_ai_v7. Shengji from the network version on:
+                                net=FILE plays with that large network in place of the published one (not in several threads)
   file:PATH[?worlds=48]         a DoubleHearts module by path, e.g. the frozen champion
   net:PATH.npz[?base=auto&gate=10&risk=0.25&eps=0.05]   learned network (numpy, see runtime.py);
                                 several paths separated by commas: their mean
@@ -111,8 +112,8 @@ class FastAgent(Agent):
 
 
 class ModuleAgent(Agent):
-    def __init__(self, dh=None, sj=None, worlds=None, sec=0.15, iters=None):
-        self.dh, self.sj, self.sec, self.iters = dh, sj, sec, iters
+    def __init__(self, dh=None, sj=None, worlds=None, sec=0.15, iters=None, net=None):
+        self.dh, self.sj, self.sec, self.iters, self.net = dh, sj, sec, iters, net
         self.worlds = {} if worlds is None else {"num_worlds": worlds}  # none: the module's own default
 
     def trade(self, room, seat): return getattr(self.dh, "ai_dh_trade", advanced_ai._ai_dh_trade_v1)(room, seat)
@@ -125,7 +126,14 @@ class ModuleAgent(Agent):
             return self.dh.ai_dh_play(room, seat, **self.worlds)
         view = self.sj.clone_sj_view_for_ai(room, seat)
         budget = self.sec if self.iters is None else math.inf
-        return self.sj.ai_sj_play(view, seat, time_budget_s=budget, max_iters=self.iters)
+        if self.net is None:
+            return self.sj.ai_sj_play(view, seat, time_budget_s=budget, max_iters=self.iters)
+        import shengji_ai_net
+        old, shengji_ai_net.NET = shengji_ai_net.NET, self.net
+        try:
+            return self.sj.ai_sj_play(view, seat, time_budget_s=budget, max_iters=self.iters)
+        finally:
+            shengji_ai_net.NET = old
 
 
 def expand(spec: str) -> str:
@@ -161,6 +169,9 @@ def make_agent(spec: str) -> Agent:
         return ModuleAgent(types.SimpleNamespace(ai_dh_play=advanced_ai._ai_dh_play_v1), shengji_ai_v6, **common)
     if name == "module":
         mod = importlib.import_module(arg)
+        if "net" in opts:
+            from .runtime import NumpyNet
+            common["net"] = NumpyNet(opts["net"])
         return ModuleAgent(mod, mod, **common)
     if name == "file":
         path = Path(arg) if Path(arg).is_absolute() else WEB / arg

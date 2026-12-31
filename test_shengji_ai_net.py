@@ -9,7 +9,6 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-import advanced_ai
 import dh_ai_net
 import shengji_ai_net as net
 import shengji_ai_v10 as v10
@@ -76,8 +75,7 @@ class SJNetTest(unittest.TestCase):
         with mock.patch.object(net.NET, "forward", side_effect=AssertionError("trained with two decks only")):
             self.assertTrue(net.ai_sj_play(net.clone_sj_view_for_ai(one, one.current_turn), one.current_turn, math.inf, ITERS))
 
-    def test_the_game_uses_it(self):
-        self.assertEqual(advanced_ai.SHENGJI_BOT_VERSION, os.getenv("SHENGJI_BOT_VERSION") or "net")
+    def test_the_game_can_use_it(self):
         code = ("import advanced_ai, shengji_ai_net as n, unittest.mock as m\n"
                 "with m.patch.object(n, 'ai_sj_play', return_value=[7]) as f: print(advanced_ai.ai_sj_play(1, 2, 3), f.call_args.args)")
         out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "SHENGJI_BOT_VERSION": "net"}, cwd=os.path.dirname(os.path.abspath(__file__)),

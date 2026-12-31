@@ -48,7 +48,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def play_suggestion(self, seat, mode):
         await self.send(seat, "AI_SUGGEST", mode=mode, turnSeq=self.room.turn_seq)
-        answer = await asyncio.wait_for(self.messages[seat].get(), 5)
+        answer = await asyncio.wait_for(self.messages[seat].get(), 15)  # the searched kitty takes a while on a busy computer
         self.assertEqual(answer["type"], "AI_ACTION", answer)
         self.assertEqual(answer["mode"], mode)
         self.assertEqual(answer["frameId"], self.room.frame_id)

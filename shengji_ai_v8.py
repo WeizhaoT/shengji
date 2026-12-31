@@ -478,6 +478,8 @@ def ai_sj_play(
     rule: Optional[tuple] = None,
     prior: Optional[Callable[[List[List[SCard]]], List[float]]] = None,
     prior_deals: Optional[float] = None,
+    bonus: Optional[Callable[[List[SCard]], float]] = None,
+    on_deal: Optional[Callable[[List[int]], None]] = None,
 ) -> List[int]:
     """Paired CRN + Statistical Paired-SE Racing + Fast Suit-Master Scan.
 
@@ -487,6 +489,8 @@ def ai_sj_play(
     `rule`: (weights, compiled rule) that plays the sampled deals to the end, in place of this version's.
     `prior(plays)`: what is thought of each play before the search, in levels, for example by a network. With `prior_deals` it counts
     like that many sampled deals, so it matters less and less; without, it is added to every result. Not used in the last three tricks.
+    `bonus(play)`, in levels, is added to every result of a play, so that it decides between plays that are about as good.
+    `on_deal(kitty)` is told the buried cards of every sampled deal (their numbers in the tables of the trump) before it is played.
     """
     deadline = time.perf_counter() + max(0.05, float(time_budget_s))
     hand = room.seats[seat].hand
@@ -580,6 +584,8 @@ def ai_sj_play(
         for i, cs in enumerate(roots):
             if resolve_shengji_trick(trick + [(seat, cs)], ts, tr) == seat:
                 root_sigs[i] += TAKE_OVER
+    if bonus is not None:
+        root_sigs = [x + bonus(cs) for x, cs in zip(root_sigs, roots)]
     opinion = prior(roots) if prior is not None else [0.0] * len(roots)
     if prior_deals is None:
         root_sigs, opinion = [a + b for a, b in zip(root_sigs, opinion)], [0.0] * len(roots)
@@ -615,6 +621,8 @@ def ai_sj_play(
         for ai in kitty_0:
             k_pts += a_pts[ai]
 
+        if on_deal is not None:
+            on_deal(kitty_0)
         aborted = False
         world_vals: List[Tuple[int, float]] = []
         for idx in active:

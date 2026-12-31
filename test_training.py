@@ -1,9 +1,11 @@
 """Checks of the training package. The torch tests are skipped when torch is not installed."""
 import json
 import math
+import os
 import random
 import re
 import tempfile
+import time
 import unittest
 import argparse
 from pathlib import Path
@@ -16,7 +18,7 @@ import dh_plays
 import shengji_ai
 import vector_encoder as ve
 from shengji_bot import belief
-from training import env, evaluate, monitor, runtime, selfplay, stats
+from training import env, evaluate, matrix, monitor, runtime, selfplay, stats
 from training.runtime import NetAgent, NumpyNet, blank_unused
 
 try:
@@ -429,6 +431,16 @@ class MonitorTest(unittest.TestCase):
             evaluate.report(d + "/x.json", 10, 10)
             self.assertNotIn("done", state.task("本机", 60, argv, [], {}))
 
+    def test_announced_programs_are_shown_while_they_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, pid in (("mine", os.getpid()), ("ended", 2 ** 22 + 12345)):
+                job = {"pid": pid, "started": time.time() - 60, "title": name, "game": "sj", "minutes": 5}
+                Path(d, name + ".json").write_text(json.dumps(job), encoding="utf-8")
+            jobs = monitor.noted_jobs(Path(d))
+        self.assertEqual([j["title"] for j in jobs], ["mine"])
+        self.assertEqual(jobs[0]["limit"], 300)
+        self.assertAlmostEqual(jobs[0]["elapsed"], 60, delta=5)
+
     def test_ranking_links_agents_through_common_opponents(self):
         def match(margin):
             return {"deals": {i: margin + (-1) ** i for i in range(50)}, "points": [(0.0, 50)], "ms": {n: 1.0 for n in "abcxy"}}
@@ -443,6 +455,27 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual([round(v["total"]["margin"], 6) for v in path], [0, 10, 30])
         self.assertEqual([(round(v["step"]["margin"], 6), v["step"]["met"]) for v in path[1:]], [(10, 100), (20, 0)])  # 3 never met 2
         self.assertAlmostEqual(path[2]["step"]["se"], 3 * 3 ** 0.5)
+
+    def test_direct_matches_replace_added_steps(self):
+        rows = [{"a": a, "b": b, "seed": i, "margin": m + (-1) ** i} for i in range(20) for a, b, m in (("2", "1", 10), ("2", "3", -20), ("3", "1", 12))]
+        table = matrix.table(rows + [{"a": "2", "b": "1", "seed": 99, "void": True}], ["1", "2", "3"])
+        self.assertEqual({(c["a"], c["b"]): (c["margin"], c["deals"]) for c in table["cells"]}, {("2", "1"): (10, 20), ("3", "2"): (20, 20), ("3", "1"): (12, 20)})
+        self.assertEqual([table["chain"][k]["margin"] for k in ("sum", "direct", "gap")], [30, 12, -18])
+        game = {"unit": "", "versions": [{"name": "1"}, {"name": "2", "after": "1"}, {"name": "3", "after": "2"}], "matches": []}
+        path = monitor.version_path(game, table)
+        self.assertEqual([v["total"]["margin"] for v in path["versions"]], [0, 10, 12])
+        self.assertEqual([v["step"]["margin"] for v in path["versions"][1:]], [10, 20])
+        few = matrix.table(rows[:30], ["1", "2", "3"])  # 10 deals each: too few to use
+        self.assertTrue(monitor.version_path(game | {"matches": [{"a": "2", "b": "1", "margin": 5.0, "se": 1.0, "deals": 9}, {"a": "3", "b": "2", "margin": 5.0, "se": 1.0, "deals": 9}]}, few)["estimated"])
+
+    def test_running_round_robin_shows_its_games(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = monitor.State(argparse.Namespace(live=None, runs=[], data=[], results=[], matrix=d))
+            argv = f"python -m training.matrix --game sj --sec 0.6 --deals 10 --offset 7 --out {d}".split()
+            evaluate.report(d + "/sj_7.jsonl", 30, 150)
+            t, few = state.task("本机", 60, argv, [], {}), state.task("本机", 60, argv + ["--versions", "v6", "v8", "x=fast"], [], {})
+            n = len(state.versions["sj"]["versions"])
+            self.assertEqual((t["done"], t["total"], few["total"]), (30, 10 * n * (n - 1) // 2, 30))
 
     def test_history_ends_with_the_ai_the_game_uses(self):
         root = Path(monitor.__file__).resolve().parent.parent
@@ -459,8 +492,8 @@ class MonitorTest(unittest.TestCase):
         state = monitor.State(argparse.Namespace(live=None, runs=[], data=[], results=[]))
         name = lambda game, a, b="auto": state.side({"game": game, "a": a, "b": b}, "a")
         self.assertEqual([name("dh", "@dh_best"), name("dh", "module:dh_ai_v4?worlds=1600"), name("dh", "current")], ["v4", "v4（每步最多 1,600 副）", "v1"])
-        self.assertEqual(name("sj", "@sj_best?sec=1", "@sj_classic?sec=1.0"), "v10＋网络")
-        self.assertEqual(name("sj", "@sj_classic?sec=1", "@sj_classic?sec=2"), "v10（每步 1 秒）")  # the time is the difference
+        self.assertEqual(name("sj", "@sj_best?sec=1", "@sj_classic?sec=1.0"), "v15")
+        self.assertEqual(name("sj", "@sj_classic?sec=1", "@sj_classic?sec=2"), "v15 传统版（每步 1 秒）")  # the time is the difference
 
 
 if __name__ == "__main__":

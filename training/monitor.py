@@ -10,10 +10,13 @@ commands are not listed; a run counts as active while its log keeps growing.
 --live DIR (optional) adds what this computer cannot see by itself:
   labels.json   {"run name": "text to show"}
   queue.json    ["next task", ...]
+  running/*.json {"pid", "started" (unix time), "title", "game", "detail", "minutes"}: any other program, shown while it runs
   remote/*.json {"name", "seen" (unix time), "online", "note", "tasks": [[seconds, [argv...]]], "data": {folder: decisions},
                  "progress": {"result.json.progress": [deals finished, deals]}}
 In an evaluation .json you may add "a_label" / "b_label" for a version that has changed since, and "ranked": false for a test that
 was used to choose settings: the winner of such a choice looks better than it is.
+--matrix DIR holds the rows of `training.matrix`: every version against every other one. As soon as each pair has 20 deals, the history uses
+these direct matches instead of adding up steps.
 versions.json (next to this program, in git) is the history shown at the top: the versions of each game's AI, oldest first, and the
 matches between them. Add an entry and its matches when a version is finished, and move "now" when the game's default changes.
 The page only reads files, and only this computer can open it.
@@ -33,6 +36,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import numpy as np
+
+from . import matrix
 
 ACTIVE_S = 240      # a log that grew within this time belongs to a running training
 HERE = Path(__file__).resolve().parent
@@ -85,12 +90,20 @@ def rank(matches: Dict[tuple, dict], anchor: str) -> dict:
     return {"anchor": anchor, "rows": rows}
 
 
-def version_path(game: dict) -> dict:
+def version_path(game: dict, table: Optional[dict] = None) -> dict:
     """versions.json for one game, with what its matches say: how far each version is above the first one and above the one it grew from.
 
-    All matches count, so the steps add up; a step between versions that never met has "met" 0.
+    With a table of `training.matrix` in which all of them met: their direct matches. Otherwise all matches count and the steps add up
+    ("estimated"), which real margins need not do; a step between versions that never met has "met" 0.
     """
     versions, matches = game["versions"], game["matches"]
+    cells = {(c["a"], c["b"]): c for c in (table or {"cells": []})["cells"] if c["deals"] >= 20}
+    pairs = [(v["name"], w) for v in versions[1:] for w in (versions[0]["name"], v["after"])]
+    if all(p in cells for p in pairs):
+        rows = [dict(versions[0], total={"margin": 0.0, "se": 0.0})]
+        for v, total, step in zip(versions[1:], pairs[::2], pairs[1::2]):
+            rows.append(v | {"total": cells[total], "step": cells[step] | {"met": cells[step]["deals"]}})
+        return {"unit": game["unit"], "versions": rows, "matches": matches, "matrix": table, "estimated": False}
     names, cov, turn = solve([(m["a"], m["b"], m["se"]) for m in matches], versions[0]["name"])
     strength = turn @ [m["margin"] for m in matches]
 
@@ -102,7 +115,7 @@ def version_path(game: dict) -> dict:
     for v in rows:
         if "after" in v:
             v["step"] = above(v["name"], v["after"]) | {"met": sum(m["deals"] for m in matches if {m["a"], m["b"]} == {v["name"], v["after"]})}
-    return {"unit": game["unit"], "versions": rows, "matches": matches}
+    return {"unit": game["unit"], "versions": rows, "matches": matches, "matrix": table, "estimated": True}
 
 
 def seconds(etime: str) -> int:
@@ -130,6 +143,20 @@ def local_commands() -> List[list]:
         if argv and "python" in Path(argv[0]).name.lower():
             found.append([seconds(etime), argv])
     return found
+
+
+def noted_jobs(folder: Path) -> List[dict]:
+    """Other programs of this computer, each announced by a file {"pid", "started", "title", "game", "detail", "minutes"}."""
+    jobs = []
+    for f in sorted(folder.glob("*.json")):
+        j = read_json(f, None)
+        try:
+            os.kill(j["pid"], 0)
+        except (OSError, KeyError, TypeError):
+            continue  # it has ended
+        jobs.append({"where": "本机", "game": j.get("game"), "title": j["title"], "detail": j.get("detail", ""),
+                     "elapsed": time.time() - j["started"], "limit": 60 * j["minutes"] if j.get("minutes") else None})
+    return jobs
 
 
 def short(spec: str) -> str:
@@ -219,6 +246,8 @@ class State:
         if self.sec(r):
             spec = re.sub(r"[?&]sec=[^&]*$", "", re.sub(r"(?<=[?&])sec=[^&]*&", "", spec))
         known = {s: v["name"] for v in self.versions.get(r.get("game"), {}).get("versions", []) for s in v["specs"]}
+        for v in self.versions.get(r.get("game"), {}).get("versions", []):
+            known |= v.get("traditional", {})  # the same version without the large network
         head, option = (re.match(r"(.*?)(?:[?&]((?:sec|worlds)=[\d.]+))?$", spec)).groups()
         name = known.get(spec) or known.get(head)
         if name and spec not in known:
@@ -259,7 +288,7 @@ class State:
     def task(self, where: str, elapsed: float, argv: List[str], runs: List[dict], data: Dict[str, int]) -> Optional[dict]:
         text = " ".join(argv)
         opt = {argv[i][2:]: argv[i + 1] for i in range(len(argv) - 1) if argv[i].startswith("--")}
-        kind = next((k for k in ("train", "selfplay", "evaluate", "ratings") if f"training.{k}" in argv), None)
+        kind = next((k for k in ("train", "selfplay", "evaluate", "matrix", "ratings") if f"training.{k}" in argv), None)
         if kind is None and re.search(r"distill\.py ", text):
             i = next(i for i, x in enumerate(argv) if x.endswith("distill.py"))
             keys = ("repo", "game", "out", "minutes", "workers", "seed")
@@ -289,9 +318,23 @@ class State:
             if done is not None:
                 t |= {"done": done, "total": total, "detail": t["detail"] + f"，已打完 {done} 副，还剩 {total - done} 副",
                       "limit": elapsed * total / done if done else None}
+        elif kind == "matrix":
+            names = [v.partition("=")[0] for v in re.findall(r"--versions ((?:(?!--)\S+ ?)+)", text)[:1] for v in v.split()]
+            n = len(names or self.versions.get(t["game"], {}).get("versions", []))
+            total = int(opt.get("deals", 100)) * n * (n - 1) // 2
+            t |= {"title": "各版本两两对打", "detail": f"{n} 个版本，{n * (n - 1) // 2} 组，每组 {opt.get('deals', 100)} 副牌" + (f"，每步 {float(opt['sec']):g} 秒" if "sec" in opt else "")}
+            name = f"{t['game']}_{opt.get('offset', 0)}.jsonl.progress"
+            done = (data.get(f"{where}|{name}") or [None])[0] if where != "本机" else (read_json(Path(opt.get("out", self.a.matrix)) / name, None) or [None])[0]
+            if done is not None:
+                t |= {"done": done, "total": total, "detail": t["detail"] + f"，已打 {done} 场，还剩 {total - done} 场", "limit": elapsed * total / done if done else None}
         else:
             t |= {"title": "计算等级分"}
         return t
+
+    def table(self, game: str) -> Optional[dict]:
+        rows = matrix.read(Path(self.a.matrix), game)
+        names = [v["name"] for v in self.versions[game]["versions"]]
+        return matrix.table(rows, names + sorted({r["a"] for r in rows} - set(names)))
 
     def snapshot(self) -> dict:
         live = Path(self.a.live) if self.a.live else None
@@ -301,6 +344,8 @@ class State:
         counts, tasks, remotes = {d.pop("path"): d["n"] for d in data}, [], []
         for elapsed, argv in local_commands():
             tasks.append(self.task("本机", elapsed, argv, runs, counts))
+        if live and os.name != "nt":  # on Windows os.kill would end the program
+            tasks += noted_jobs(live / "running")
         for f in sorted((live / "remote").glob("*.json")) if live else []:
             r = read_json(f, None)
             if not r:
@@ -324,7 +369,7 @@ class State:
                               "detail": f"解释率 {r['last'][1]:.2f}%"})
         return {"now": time.time(), "tasks": [t for t in tasks if t], "queue": read_json(live / "queue.json", []) if live else [],
                 "remotes": remotes, "runs": runs, "data": data, "results": self.results(), "best": self.ranking(),
-                "path": {game: version_path(v) for game, v in self.versions.items()}}
+                "path": {game: version_path(v, self.table(game)) for game, v in self.versions.items()}}
 
 
 def main() -> None:
@@ -333,6 +378,7 @@ def main() -> None:
     p.add_argument("--runs", nargs="+", default=[str(here / "runs")])
     p.add_argument("--data", nargs="+", default=[str(here / "data")])
     p.add_argument("--results", nargs="+", default=[str(here / "results")])
+    p.add_argument("--matrix", default=str(here / "matrix"))
     p.add_argument("--live")
     p.add_argument("--port", type=int, default=8765)
     a = p.parse_args()

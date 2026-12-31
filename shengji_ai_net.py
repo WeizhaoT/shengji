@@ -49,11 +49,13 @@ def _names(play) -> tuple:
     return tuple(sorted(c.alias for c in play))
 
 
-def ai_sj_play(room, seat: int, time_budget_s: float = 2.2, max_iters: Optional[int] = None) -> List[int]:
-    if NET is None or v10.KERNEL is None or room.config.num_decks != 2:
-        return v10.ai_sj_play(room, seat, time_budget_s, max_iters)
-    start = time.perf_counter()
-    plays, options = legal_plays(room, seat, more=True), {}
+def usable(room) -> bool:
+    return NET is not None and v10.KERNEL is not None and room.config.num_decks == 2
+
+
+def advice(room, seat: int, plays: list) -> dict:
+    """What the network adds to shengji_ai_v8.ai_sj_play: its opinion of the plays and its guess of the hidden hands."""
+    options = {}
     if len(plays) > 1:
         import vector_encoder as ve
         from training.runtime import apply_belief
@@ -63,5 +65,14 @@ def ai_sj_play(room, seat: int, time_budget_s: float = 2.2, max_iters: Optional[
         if legal.all() and all(map(math.isfinite, opinion.values())):
             options.update(prior=lambda roots: [opinion[_names(p)] for p in roots], prior_deals=DEALS)
         options["belief"] = lambda ctx: apply_belief(ctx, seat, out["belief"].reshape(ve.N_CARDS, 10))
+    return options
+
+
+def ai_sj_play(room, seat: int, time_budget_s: float = 2.2, max_iters: Optional[int] = None) -> List[int]:
+    if not usable(room):
+        return v10.ai_sj_play(room, seat, time_budget_s, max_iters)
+    start = time.perf_counter()
+    plays = legal_plays(room, seat, more=True)
+    options = advice(room, seat, plays)
     left = time_budget_s - (time.perf_counter() - start)
     return v8.ai_sj_play(room, seat, left, max_iters, plays=plays, rule=v10.RULE, **options)

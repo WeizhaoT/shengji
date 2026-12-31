@@ -8,12 +8,12 @@
 :root {
   color-scheme: light dark;
   --page: #f9f9f9; --card: #fff; --ink: #191919; --muted: #666; --grid: #e7e7e7; --axis: #c2c2c2; --track: #cce3fd; --accent: #257de0;
-  --good: #006c10; --bad: #dc3c3d;
+  --good: #006c10; --bad: #dc3c3d; --plus: #257de0; --minus: #dc3c3d; --zero: #efefef;
   --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17;
 }
 @media (prefers-color-scheme: dark) { :root {
   --page: #0b0b0b; --card: #191919; --ink: #efefef; --muted: #9c9c9c; --grid: #303030; --axis: #474747; --track: #0f4a96; --accent: #338ced;
-  --good: #53c556; --bad: #eb6263;
+  --good: #53c556; --bad: #eb6263; --plus: #338ced; --minus: #eb6263; --zero: #383838;
   --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23;
 } }
 * { box-sizing: border-box; }
@@ -46,6 +46,15 @@ ol { margin: 0; padding-left: 20px; }
 .gain span { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .gain i { display: block; height: 14px; min-width: 2px; background: var(--axis); border-radius: 0 4px 4px 0; }
 .top .gain i { background: var(--accent); }
+h3 { font-size: 15px; margin: 18px 0 4px; }
+.matrix table { width: auto; border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
+.matrix th, .matrix td { border: 0; padding: 6px 10px; text-align: center; vertical-align: middle; white-space: nowrap; }
+.matrix th[scope=row] { text-align: right; color: var(--ink); }
+.matrix thead th { color: var(--ink); }
+.matrix td { min-width: 92px; border-radius: 4px; }
+.matrix td small { display: block; font-size: 12px; }
+.matrix td:not(.none):hover { outline: 2px solid var(--axis); }
+.chain { margin: 8px 0 0; }
 details { margin-top: 12px; }
 summary { cursor: pointer; font-size: 14px; }
 details > * + * { margin-top: 8px; }
@@ -71,10 +80,10 @@ select { font: inherit; color: inherit; background: var(--card); border: 1px sol
 <body>
 <main>
   <header><h1>训练监测</h1><span class="muted" id="status" role="status">正在读取…</span></header>
-  <section><h2>拱猪 AI 的进化路径</h2><div id="path-dh"></div>
+  <section><h2>拱猪 AI 的进化路径</h2><div id="path-dh"></div><div id="matrix-dh"></div>
     <details><summary>这些数字来自哪些对打</summary><div class="scroll" id="proof-dh"></div></details>
     <details><summary>和所有试验模型一起排名</summary><div id="best-dh"></div></details></section>
-  <section><h2>升级 AI 的进化路径</h2><div id="path-sj"></div>
+  <section><h2>升级 AI 的进化路径</h2><div id="path-sj"></div><div id="matrix-sj"></div>
     <details><summary>这些数字来自哪些对打</summary><div class="scroll" id="proof-sj"></div></details>
     <details><summary>和所有试验模型一起排名</summary><div id="best-sj"></div></details></section>
   <section><h2>正在进行</h2><div id="tasks"></div></section>
@@ -142,21 +151,44 @@ const signed = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d);
 function drawPath(game) {
   const path = state.path[game], d = game === "dh" ? 0 : 2;
   if (!path) return $("path-" + game).replaceChildren(el("p", { className: "muted", textContent: "还没有版本记录（training/versions.json）。" }));
-  const { versions, unit, matches } = path, first = versions[0], now = versions.find(v => v.now) ?? versions.at(-1);
+  const { versions, unit, matches, estimated } = path, first = versions[0], now = versions.find(v => v.now) ?? versions.at(-1);
   const pm = g => `${signed(g.margin, d)} ± ${g.se.toFixed(d)}`, most = Math.max(...versions.map(v => v.total.margin), 1e-9);
-  const direct = matches.find(m => m.a === now.name && m.b === first.name), gain = g => `${game === "dh" ? "得" : "升"} ${g.margin.toFixed(d)} ± ${g.se.toFixed(d)} ${game === "dh" ? "分" : "级"}`;
+  const direct = estimated ? matches.find(m => m.a === now.name && m.b === first.name) : now.total, gain = g => `${game === "dh" ? "得" : "升"} ${g.margin.toFixed(d)} ± ${g.se.toFixed(d)} ${game === "dh" ? "分" : "级"}`;
   const box = el("div", { className: "scroll path" });
-  table(box, ["版本", "改了什么", `这一步进步多少（${unit}）`, `累计比 ${first.name} 强多少（${unit}）`, "用在游戏里吗"], versions.map(v => [
+  table(box, ["版本", "改了什么", `这一步进步多少（${unit}）`, `比最早的 ${first.name} 强多少（${unit}）`, "用在游戏里吗"], versions.map(v => [
     el("div", {}, el("strong", { textContent: v.name }), el("div", { className: "muted", textContent: `${v.kind} · ${v.date}` })), v.what,
     v.step ? el("div", {}, `比 ${v.after}：`, el("strong", { textContent: pm(v.step) }), el("div", { className: "muted", textContent: v.step.met ? `直接对打 ${v.step.met} 副牌` : "没直接对打，由共同对手推算" })) : "—",
     v === first ? el("span", { className: "muted", textContent: "起点" }) : el("div", { className: "gain" }, el("div", {}, el("i", { style: `width:${Math.max(0, 100 * v.total.margin / most)}%` })), el("span", { textContent: pm(v.total) })),
     v.now ? "现在用的就是它" : v.status]), []);
   [...box.querySelectorAll("tbody tr")].forEach((tr, i) => { if (versions[i] === now) tr.className = "top"; });
   $("path-" + game).replaceChildren(el("div", { className: "champion", textContent: `游戏现在用 ${now.name}（${now.kind}）` }),
-    el("div", { className: "muted verdict", textContent: (direct ? `和最早的 ${first.name} 直接对打 ${direct.deals} 副牌，每局多${gain(direct)}。` : `比最早的 ${first.name} 每局多${gain(now.total)}（推算）。`) + "下表从旧到新，“累计”把所有对打合起来推算。" }), box,
+    el("div", { className: "muted verdict", textContent: (direct ? `和最早的 ${first.name} 直接对打 ${direct.deals} 副牌，每局多${gain(direct)}。` : `比最早的 ${first.name} 每局多${gain(now.total)}（推算）。`) + (estimated ? "下表从旧到新，由各场对打合起来推算；各步的优势其实不能简单相加，两两对打打完后会换成直接对打的结果。" : "下表从旧到新，都是直接对打的结果。") }), box,
     el("p", { className: "muted", textContent: "每副牌都换座位重打，双方拿到的牌一样。± 后面是一个标准误。" + (game === "sj" ? "升级比的是级数，每场对打双方每步用时相同。" : "") }));
   table($("proof-" + game), ["A", "B", `A 比 B 强（${unit}）`, "牌数", ...(game === "sj" ? ["每步秒数"] : [])],
     matches.map(m => [m.a, m.b, `${signed(m.margin, digits(game))} ± ${m.se.toFixed(digits(game))}`, m.deals, ...(game === "sj" ? [m.sec ?? ""] : [])]), [2, 3, 4]);
+}
+
+function drawMatrix(game) {
+  const t = state.path[game]?.matrix, d = game === "dh" ? 0 : 2, unit = state.path[game]?.unit, host = $("matrix-" + game);
+  if (!t) return host.replaceChildren();
+  const cell = {}, few = Math.min(...t.cells.map(c => c.deals)), many = Math.max(...t.cells.map(c => c.deals)), first = t.names[0], last = t.names.at(-1);
+  for (const c of t.cells) { cell[c.a + "|" + c.b] = [c.margin, c]; cell[c.b + "|" + c.a] = [-c.margin, c]; }
+  const most = Math.max(...t.cells.map(c => Math.abs(c.margin)), 1e-9);
+  const box = el("div", { className: "scroll matrix" }, el("table", {},
+    el("thead", {}, el("tr", {}, el("th", { textContent: "这一行 比 这一列", className: "muted" }), ...t.names.map(n => el("th", { textContent: n, scope: "col" })))),
+    el("tbody", {}, ...t.names.map(a => el("tr", {}, el("th", { textContent: a, scope: "row" }), ...t.names.map(b => {
+      if (a === b || !cell[a + "|" + b]) return el("td", { className: "none muted", textContent: a === b ? "—" : "未打" });
+      const [m, c] = cell[a + "|" + b], tint = Math.round(50 * Math.abs(m) / most), sure = Math.abs(m) > 2 * c.se;
+      return el("td", { style: `background:color-mix(in srgb, var(--${m > 0 ? "plus" : "minus"}) ${tint}%, var(--zero))`,
+        title: `${a} 对 ${b}：每局${m > 0 ? "多" : "少"} ${Math.abs(m).toFixed(d)} ± ${c.se.toFixed(d)}，${c.deals} 副牌${sure ? "" : "，差别还不确定"}` },
+        el(sure ? "strong" : "span", { textContent: signed(m, d) }), el("small", { textContent: "± " + c.se.toFixed(d) }));
+    }))))));
+  const pm = g => `${signed(g.margin, d)} ± ${g.se.toFixed(d)}`, k = t.chain;
+  host.replaceChildren(el("h3", { textContent: "两两对打" }),
+    el("div", { className: "muted", textContent: `单位：${unit}。蓝色表示这一行的版本更强，红色表示更弱；加粗的差别超过两个标准误。每组都打同一批新牌` +
+      (t.sec ? `，双方每步 ${t.sec} 秒` : "") + `，已打 ${few === many ? few : `${few}–${many}`} 副。` }), box,
+    k ? el("p", { className: "chain", textContent: `${last} 对 ${first}：直接对打 ${pm(k.direct)}；把相邻版本的优势逐个相加是 ${pm(k.sum)}。` +
+      (Math.abs(k.gap.margin) > 2 * k.gap.se ? `两者差 ${pm(k.gap)}，说明不能相加。` : `两者差 ${pm(k.gap)}，还在误差范围内。`) + `（${k.deals} 副牌）` }) : null);
 }
 
 function drawBest(game) {
@@ -218,7 +250,7 @@ function drawChart(game) {
 }
 
 function draw() {
-  for (const g of ["dh", "sj"]) { drawPath(g); drawBest(g); }
+  for (const g of ["dh", "sj"]) { drawPath(g); drawMatrix(g); drawBest(g); }
   drawTasks();
   for (const g of ["dh", "sj"]) if (!$("plot-" + g).matches(":hover")) drawChart(g);
   table($("results"), ["完成时间", "游戏", "A", "B", "A 的优势", "误差（±1 标准误）", "得分差", "牌数", "每步限时", "A 每步毫秒"], state.results.map(r => {

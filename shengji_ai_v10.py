@@ -40,13 +40,15 @@ WEIGHTS = {
     "l_trump_master": 0.83, "l_keep_last": 15.57, "l_pv": -8.52, "l_throw": 23.70, "l_throw_n": 2.23,
     "l_pair_low": -0.16, "l_cost": 0.47, "l_tr_adv": 3.71, "l_tr_kitty": -0.30, "l_single": 3.48, "l_low_out": 0.81,
     "l_dl_low": 0.15,
+    # the rule plays to the last card (shengji_ai_v12 solves the last ones instead)
+    "end_cards": 0,
 }
 _ORDER = (
     "q_low q_ord q_ruff q_partner tempo future c_trump c_tr_ord c_level c_sj c_bj c_ord c_master c_pair c_short late "
     "l_tractor l_pair l_pair_master l_pair_ord l_pair_trump l_master l_master_pts l_low l_low_ord l_low_pts "
     "l_low_len l_partner_ruff l_risk l_trump l_trump_dealer l_trump_len l_trump_master l_keep_last m_beat m_beat0 "
     "m_ruff m_partner m_long m_price m_ruffpair s_void s_high s_over l_pv l_throw l_throw_n l_pair_low l_cost t_mine "
-    "t_kitty l_tr_adv l_tr_kitty l_single l_low_out l_dl_low"
+    "t_kitty l_tr_adv l_tr_kitty l_single l_low_out l_dl_low end_cards"
 ).split()
 
 KERNEL = playout_kernel.load("sj_playout_v10.c")
