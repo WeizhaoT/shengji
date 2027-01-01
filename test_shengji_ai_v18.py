@@ -9,6 +9,7 @@ from unittest import mock
 
 import numpy as np
 
+import advanced_ai
 import shengji_ai_v12 as v12
 import shengji_ai_v15 as v15
 import shengji_ai_v17 as v17
@@ -121,7 +122,8 @@ class V18Test(unittest.TestCase):
         with mock.patch.object(v15, "KERNEL", None), mock.patch.object(v18, "KERNEL", None):
             self.assertTrue(room.submit_play(room.current_turn, v18.ai_sj_play(room, room.current_turn, math.inf, 20))[0])
 
-    def test_the_game_can_use_it(self):
+    def test_the_game_uses_it(self):
+        self.assertEqual(advanced_ai.SHENGJI_BOT_VERSION, os.getenv("SHENGJI_BOT_VERSION") or "v18")
         code = ("import advanced_ai, shengji_ai_v18 as v, unittest.mock as m\n"
                 "with m.patch.object(v, 'ai_sj_play', return_value=[7]) as f, m.patch.object(v, 'ai_sj_bury', return_value=[8]) as g:\n"
                 "    print(advanced_ai.ai_sj_play(1, 2, 3), f.call_args.args, advanced_ai.ai_sj_bury(4, 5), g.call_args.args)")

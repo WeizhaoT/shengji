@@ -8,7 +8,6 @@ import unittest
 from collections import Counter
 from unittest import mock
 
-import advanced_ai
 import shengji_ai_net as net
 import shengji_ai_v12 as v12
 import shengji_ai_v15 as v15
@@ -114,8 +113,7 @@ class V16Test(unittest.TestCase):
             with mock.patch.object(net, "NET", None):
                 self.assertTrue(room.submit_play(room.current_turn, v16.ai_sj_play(room, room.current_turn, math.inf, 40))[0])
 
-    def test_the_game_uses_it(self):
-        self.assertEqual(advanced_ai.SHENGJI_BOT_VERSION, os.getenv("SHENGJI_BOT_VERSION") or "v16")
+    def test_the_game_can_use_it(self):
         code = ("import advanced_ai, shengji_ai_v16 as v, unittest.mock as m\n"
                 "with m.patch.object(v, 'ai_sj_play', return_value=[7]) as f, m.patch.object(v, 'ai_sj_bury', return_value=[8]) as g:\n"
                 "    print(advanced_ai.ai_sj_play(1, 2, 3), f.call_args.args, advanced_ai.ai_sj_bury(4, 5), g.call_args.args)")

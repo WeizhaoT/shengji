@@ -1803,11 +1803,11 @@ def ai_dh_expose(room: DoubleHeartsRoom, seat: int, version: Optional[str] = Non
     return importlib.import_module(_DH_MODULES[version if version in ("v4", "v5") else "v2"]).ai_dh_expose(room, seat)
 
 
-# Shengji AIs side by side. The default is v16 (shengji_ai_v16): sampled deals played out by small networks, a searched kitty, the opinion of a
-# large network, and the partner's signals. v17 judges the sampled deals to the point; v18 also answers tractors and throws in them by a network.
+# Shengji AIs side by side. The default is v18 (shengji_ai_v18): sampled deals played out by small networks and judged to the point, a searched
+# kitty, the opinion of a large network, and the partner's signals. v17 answers tractors and throws in the sampled deals by an older rule. v16,
 # v15, net (shengji_ai_net) and v9 are the defaults before; v15_classic is v15 without the large network, the strongest that needs no numpy; the
 # others are older or were never the default.
-SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v16").strip().lower()
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v18").strip().lower()
 _SJ_MODULES = {**{v: "shengji_ai_" + v for v in ("v18", "v17", "v16", "v15", "v15_classic", "v14", "v13", "net", "v10", "v9", "v8", "v6", "v5")},
                "v2": "shengji_bot", "v1": "shengji_ai"}
 if SHENGJI_BOT_VERSION not in _SJ_MODULES:

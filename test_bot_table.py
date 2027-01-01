@@ -258,12 +258,12 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
 class VersionTest(unittest.TestCase):
     def test_the_name_says_if_a_weaker_ai_steps_in(self):
         dh, sj = DoubleHeartsRoom(GameConfig()), ShengjiRoom(ShengjiConfig())
-        with patch.multiple(advanced_ai, DH_BOT_VERSION="v5", SHENGJI_BOT_VERSION="v16"):
-            self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v5", "v16"))
+        with patch.multiple(advanced_ai, DH_BOT_VERSION="v5", SHENGJI_BOT_VERSION="v18"):
+            self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v5", "v18"))
             with patch.object(dh_ai_v5, "NETS", None), patch.object(shengji_ai_net, "NET", None):
-                self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v4（v5 不可用）", "v16（缺大网络）"))
+                self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v4（v5 不可用）", "v18（缺大网络）"))
             with patch.object(shengji_ai_v15, "KERNEL", None):
-                self.assertEqual(advanced_ai.bot_version(sj), "v16（缺编译器）")
+                self.assertEqual(advanced_ai.bot_version(sj), "v18（缺编译器）")
         with patch.multiple(advanced_ai, DH_BOT_VERSION="net", SHENGJI_BOT_VERSION="v15_classic"):
             self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v2＋网络", "v15 传统"))
             one_deck = DoubleHeartsRoom(GameConfig(num_decks=1))

@@ -15,8 +15,8 @@ class BestAITest(unittest.TestCase):
             self.assertEqual(hashlib.sha256((best_ai.ROOT / e["file"]).read_bytes()).hexdigest(), e["sha256"])
         self.assertIn(best_ai.catalog()["dh"]["previous"]["file"], env.expand("@dh_previous"))
         self.assertEqual(env.expand("@dh_best"), "module:dh_ai_v5")
-        self.assertEqual(env.expand("@sj_best"), "module:shengji_ai_v16")
-        self.assertEqual(env.expand("@sj_best?sec=1"), "module:shengji_ai_v16?sec=1")
+        self.assertEqual(env.expand("@sj_best"), "module:shengji_ai_v18")
+        self.assertEqual(env.expand("@sj_best?sec=1"), "module:shengji_ai_v18?sec=1")
         self.assertEqual(env.make_agent("@sj_best?sec=1").sec, 1)
         self.assertEqual(env.expand("@dh_previous?w=0.3").rsplit("?", 1)[1], "w=0.5&w=0.3")  # the last one counts
         self.assertEqual(env.make_agent("@dh_previous?w=0.3").w, 0.3)
