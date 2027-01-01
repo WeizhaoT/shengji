@@ -14,6 +14,7 @@ import shengji_ai_v15
 from bot_table import Bot, BotTable, bot_names
 from game_engine import DoubleHeartsRoom, GameConfig
 from shengji_engine import ShengjiConfig, ShengjiRoom
+from training import env
 
 QUICK = dict(deal_card_delay=0.001, last_card_auto_delay=0, auto_play_delay=0, last_round_delay=0.001, frame_end_delay=0)
 
@@ -159,8 +160,8 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_double_hearts(self):
         room = await self.open(server.ConnectionManager(GameConfig(end_showing_delay=0, **QUICK)))
-        quick = {"ai_dh_play": lambda view, seat: server.autopilot_double_hearts(view, seat),
-                 "ai_dh_trade": lambda view, seat: [c.card_id for c in view.seats[seat].hand[:3]], "ai_dh_expose": lambda view, seat: []}
+        quick = {"ai_dh_play": lambda view, seat, version: server.autopilot_double_hearts(view, seat),
+                 "ai_dh_trade": lambda view, seat, version: [c.card_id for c in view.seats[seat].hand[:3]], "ai_dh_expose": lambda view, seat, version: []}
         with patch.multiple(server, **quick):
             await self.whole_frame(room)
 
@@ -168,8 +169,63 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
         room = await self.open(server.ShengjiConnectionManager(ShengjiConfig(
             ai_call_delay=0.001, call_timeout=5, throw_fail_show_delay=0, throw_fail_clear_delay=0, **QUICK)))
         play = server.ai_sj_play
-        with patch.object(server, "ai_sj_play", lambda view, seat, budget: play(view, seat, math.inf, 1)):
+        with patch.object(server, "ai_sj_play", lambda view, seat, budget, version: play(view, seat, math.inf, 1, version)):
             await self.whole_frame(room)
+
+    async def test_a_watcher_chooses_the_ai_of_each_seat(self):
+        room = await self.open(server.ShengjiConnectionManager(ShengjiConfig(
+            ai_call_delay=0.001, call_timeout=5, throw_fail_show_delay=0, throw_fail_clear_delay=0, **QUICK)))
+        play, asked = server.ai_sj_play, []
+
+        def quick(view, seat, budget, version):
+            asked.append((seat, version))
+            return play(view, seat, math.inf, 1, "v8")
+
+        table = lambda: self.page.synced["botTable"]
+        with patch.object(server, "ai_sj_play", quick):
+            await self.watch()
+            self.assertEqual(table()["chosen"], [advanced_ai.SHENGJI_BOT_VERSION] * 4)
+            self.assertEqual([v for v, _ in table()["choices"]][:3], ["v18", "v17", "v16"])
+            four = ["v18", "v17", "v15_classic", "v9"]
+            await self.send("VERSIONS", versions=four)
+            self.assertEqual((table()["chosen"], table()["loading"]), (four, True))
+            await self.until(lambda: not table()["loading"])
+            self.assertEqual(table()["versions"], ["v18", "v17", "v15 传统", "v9"])
+            for wrong in (None, "v18", four[:3], ["v18"] * 5, ["v18", "v17", "v16", "v99"], [1, 2, 3, 4], [["v18"]] * 4):
+                await self.send("VERSIONS", versions=wrong)
+            self.assertEqual(table()["chosen"], four)
+            await self.until(lambda: len(room.trick_history) >= 2)
+            await self.send("PAUSE", paused=True)
+            self.assertEqual({seat: version for seat, version in asked}, dict(enumerate(four)))
+            self.assertEqual(len({(seat, version) for seat, version in asked}), 4)
+            # From now on all four are the same; what was played before keeps its names.
+            await self.send("VERSIONS", versions=["v17"] * 4)
+            await self.until(lambda: not table()["loading"])
+            asked.clear()
+            await self.send("PAUSE", paused=False)
+            moved = self.moves()
+            await self.until(lambda: self.moves() >= moved + 6)
+            self.assertEqual({version for _, version in asked}, {"v17"})
+            frame = table()["frames"][-1]
+            for step in (moved, frame["steps"] - 1):
+                await self.send("REPLAY", frameId=frame["frameId"], step=step)
+            self.assertEqual([r["view"]["versions"] for r in self.page.replies], [["v18", "v17", "v15 传统", "v9"], ["v17"] * 4])
+            await self.until(lambda: len(self.manager.room.trick_history) >= moved // 4 + 2)
+        first = [p for r in self.records if r["type"] == "trick" for p in r["plays"]][:4]
+        self.assertEqual({p["seat"]: p["ai"]["version"] for p in first if "ai" in p}, {s: n for s, n in enumerate(["v18", "v17", "v15 传统", "v9"]) if s in {p["seat"] for p in first if "ai" in p}})
+        self.assertEqual(self.table.version_names(), "v17")
+        self.assertEqual([line for line in self.logged if "托管" in line], [])
+
+    async def test_an_ai_that_cannot_be_loaded_changes_nothing(self):
+        room = await self.open(server.ConnectionManager(GameConfig(end_showing_delay=0, **QUICK)))
+        await self.watch()
+        await self.send("PAUSE", paused=True)
+        before = self.table.playing
+        with patch("bot_table.bot_version", side_effect=ImportError("no such file")):
+            await self.send("VERSIONS", versions=["v4"] * 4)
+            await self.until(lambda: not self.page.synced["botTable"]["loading"])
+        self.assertEqual((self.table.playing, self.page.synced["botTable"]["chosen"]), (before, before))
+        self.assertTrue(any("cannot be loaded" in line for line in self.logged))
 
     async def test_the_real_ai_starts_a_frame(self):
         room = await self.open(server.ConnectionManager(GameConfig(end_showing_delay=0, **QUICK)))
@@ -179,8 +235,8 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_fault_in_the_ai_does_not_stop_the_game(self):
         room = await self.open(server.ConnectionManager(GameConfig(end_showing_delay=0, **QUICK)))
-        quick = {"ai_dh_play": lambda view, seat: [], "ai_dh_expose": lambda view, seat: [],
-                 "ai_dh_trade": lambda view, seat: [c.card_id for c in view.seats[seat].hand[:3]]}
+        quick = {"ai_dh_play": lambda view, seat, version: [], "ai_dh_expose": lambda view, seat, version: [],
+                 "ai_dh_trade": lambda view, seat, version: [c.card_id for c in view.seats[seat].hand[:3]]}
         with patch.multiple(server, **quick):
             await self.watch()
             await self.until(lambda: self.moves() >= 8)
@@ -192,8 +248,8 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(manager.held)
         page = Page()
         conn = await manager.connect(page, None)
-        for kind in ("PAUSE", "NEXT", "REPLAY"):
-            await manager.handle_message(conn, json.dumps({"type": kind, "paused": True, "frameId": 0, "step": 0}))
+        for kind in ("PAUSE", "NEXT", "REPLAY", "VERSIONS"):
+            await manager.handle_message(conn, json.dumps({"type": kind, "paused": True, "frameId": 0, "step": 0, "versions": ["v4"] * 4}))
         self.assertFalse(manager.held)
         self.assertNotIn("botTable", page.synced)
         self.assertEqual(page.replies, [])
@@ -202,16 +258,32 @@ class BotTableTest(unittest.IsolatedAsyncioTestCase):
 class VersionTest(unittest.TestCase):
     def test_the_name_says_if_a_weaker_ai_steps_in(self):
         dh, sj = DoubleHeartsRoom(GameConfig()), ShengjiRoom(ShengjiConfig())
-        with patch.multiple(advanced_ai, DH_BOT_VERSION="v5", SHENGJI_BOT_VERSION="v15"):
-            self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v5", "v15"))
+        with patch.multiple(advanced_ai, DH_BOT_VERSION="v5", SHENGJI_BOT_VERSION="v16"):
+            self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v5", "v16"))
             with patch.object(dh_ai_v5, "NETS", None), patch.object(shengji_ai_net, "NET", None):
-                self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v4（v5 不可用）", "v15（缺大网络）"))
+                self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v4（v5 不可用）", "v16（缺大网络）"))
             with patch.object(shengji_ai_v15, "KERNEL", None):
-                self.assertEqual(advanced_ai.bot_version(sj), "v15（缺编译器）")
+                self.assertEqual(advanced_ai.bot_version(sj), "v16（缺编译器）")
         with patch.multiple(advanced_ai, DH_BOT_VERSION="net", SHENGJI_BOT_VERSION="v15_classic"):
             self.assertEqual((advanced_ai.bot_version(dh), advanced_ai.bot_version(sj)), ("v2＋网络", "v15 传统"))
             one_deck = DoubleHeartsRoom(GameConfig(num_decks=1))
             self.assertEqual(advanced_ai.bot_version(one_deck), "v2（v2＋网络 不可用）")
+
+
+    def test_every_version_that_can_be_chosen_plays(self):
+        for game in ("dh", "sj"):
+            room = env.new_room(game, seed=7)
+            self.assertTrue(env.prepare(room, [env.make_agent("fast")] * 4))
+            seat, legal = room.current_turn, {c.card_id for c in room.seats[room.current_turn].hand}
+            for version, name in advanced_ai.bot_choices(room).items():
+                with self.subTest(game=game, version=version):
+                    self.assertEqual(advanced_ai.bot_version(room, version), name)
+                    if game == "dh":
+                        ids = advanced_ai.ai_dh_play(room, seat, 4, version=version)
+                    else:
+                        ids = advanced_ai.ai_sj_play(advanced_ai.clone_sj_view_for_ai(room, seat), seat, 0.05, version=version)
+                    self.assertTrue(ids and set(ids) <= legal)
+                    self.assertTrue(env.clone_room(room).submit_play(seat, ids)[0])
 
 
 class ManagerPageTest(unittest.TestCase):

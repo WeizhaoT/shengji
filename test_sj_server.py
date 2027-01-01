@@ -74,7 +74,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(room.phase, SPhase.PLAYING)
         # Bound the test by iteration count for reproducible, fast decisions.
         play = server.ai_sj_play
-        with patch.object(server, "ai_sj_play", lambda view, seat, budget: play(view, seat, math.inf, 4)):
+        with patch.object(server, "ai_sj_play", lambda view, seat, budget, version: play(view, seat, math.inf, 4, version)):
             for _ in range(100):
                 await self.play_suggestion(room.current_turn, "PLAY")
                 if room.phase == SPhase.ROUND_END:
@@ -120,7 +120,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def timed(self, think, delay, request):
         """Seconds until seat 0 gets the AI's answer when the AI thinks for `think` s and the page asks for `delay` s."""
-        def slow(view, seat, *_):
+        def slow(view, seat, *_, **version):
             time.sleep(think)
             return [c.card_id for c in self.room.seats[seat].hand][:1]
 
@@ -150,7 +150,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.set_up_play()
         self.room.seats[0].auto_play, self.room.config.auto_play_delay = True, 0.3
 
-        def slow(view, seat, *_):
+        def slow(view, seat, *_, **version):
             time.sleep(0.3)
             return [0]
 

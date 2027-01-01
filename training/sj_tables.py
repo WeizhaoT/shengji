@@ -37,6 +37,16 @@ def pointer(a):
     return a.ctypes.data_as(ctypes.c_void_p)
 
 
+class Loss:
+    """What a play loses against the best one that was judged. A play that was not judged: the average of those found by chance."""
+
+    def __init__(self, listed, rest):
+        self.listed, self.rest, self.best, self.plays = listed, rest, max(listed.values()), list(listed)
+
+    def __call__(self, play):
+        return self.best - self.listed.get(tuple(sorted(play)), self.rest)
+
+
 def positions(path, lengths=(0, 1)):
     """Positions of a file whose lead has one of these lengths (0: to lead): what a play program needs to know, and what the plays lose."""
     with np.load(path) as z:
@@ -65,7 +75,7 @@ def positions(path, lengths=(0, 1)):
         rest = value[7:].mean() if b - a > 7 else value.min()
         yield (led, t, np.repeat(at, hand).astype(np.int16), nt, np.array(seats + [0], np.int32),
                np.concatenate([np.repeat(at, table[:, s]) for s in seats] + [[0]]).astype(np.int16), voids, out, top, dealer & 1,
-               int((kitty * points[i]).sum()), int(G[i, ve.G_SCORE]), lambda play: value.max() - listed.get(tuple(sorted(play)), rest), val[i])
+               int((kitty * points[i]).sum()), int(G[i, ve.G_SCORE]), Loss(listed, rest), val[i])
 
 
 def read(path):

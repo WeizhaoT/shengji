@@ -45,7 +45,8 @@ def rule(cards: int):
     return (ctypes.c_double * len(v10._ORDER))(*(weights[n] for n in v10._ORDER)), v10.KERNEL
 
 
-def solve_end(room, seat: int, plays: list, deadline: float, belief=None, deals: int = DEALS) -> Optional[List[float]]:
+def solve_end(room, seat: int, plays: list, deadline: float, belief=None, deals: int = DEALS,
+              value=v5._eval_v5_terminal) -> Optional[List[float]]:
     """The average result of each play, in levels, if everybody plays the rest perfectly. None: too few deals in the time."""
     meta, t = v1._card_meta_table(room.trump_suit, room.trump_rank), sj_kernel.trump(room.trump_suit, room.trump_rank)
     try:
@@ -68,7 +69,7 @@ def solve_end(room, seat: int, plays: list, deadline: float, belief=None, deals:
         hands, points = [[t.index[c[4]] for c in h] for h in hands], sum(c[3] for c in kitty)
         for i, play in enumerate(moves):
             score = sj_kernel.playout(t, hands, trick, play, voids, left, top, room.defender_score, seat, bank, points, *solver)
-            totals[i] += v5._eval_v5_terminal(score, room.config.score_threshold, room.config.score_step, attacking)
+            totals[i] += value(score, room.config.score_threshold, room.config.score_step, attacking)
         done += 1
     return [x / done for x in totals] if done >= min(ENOUGH, deals) else None
 

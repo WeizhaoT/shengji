@@ -1,4 +1,4 @@
-"""Chooses the kitty by search: deals are sampled and the whole frame is played out after every kitty (shengji_ai_v15.py).
+"""Chooses the kitty by search: deals are sampled and the whole frame is played out after every kitty (shengji_ai_v15.py, shengji_ai_v16.py).
 
 It starts from the old rule's kitty and from kitties that empty one or two suits, and exchanges one card at a time while that helps. The best
 kitty found must then beat the rule's on newly sampled deals: the best of many on the same deals is partly the luckiest. On an idle Apple M4
@@ -19,6 +19,7 @@ from shengji_bot import belief as beliefs
 FEW, MANY, CHECK = 40, 400, 1500  # sampled deals: to sort the exchanges, to compare the best KEEP of them, to confirm the winner
 ROUNDS, KEEP = 6, 8
 LIMIT = 3.0
+FAR = 10 ** 6  # a threshold that no score reaches
 LEAST, SURE = 0.02, 1.5  # levels and standard errors by which it must beat the rule's kitty
 
 
@@ -45,8 +46,9 @@ def _starts(t, full, first, size):
     return list(dict.fromkeys(found))
 
 
-def choose(room, seat: int, kernel, weights) -> List[int]:
-    """The card ids to bury. `room`: with the kitty in the dealer's hand; `kernel`: a program with `kitty_values`, `weights`: its rule's."""
+def choose(room, seat: int, kernel, weights, ace_rule: bool = False, value=None) -> List[int]:
+    """The card ids to bury. `room`: with the kitty in the dealer's hand; `kernel`: a program with `kitty_values`, `weights`: its rule's.
+    `value(defenders' points, threshold, step, attacking)`: what the end of a deal is worth, in place of the program's own levels."""
     base, size, hand = v4.ai_sj_bury(room, seat), room.config.kitty_size, room.seats[seat].hand
     if kernel is None or room.config.num_decks != 2 or len(hand) != 33:
         return base
@@ -67,23 +69,42 @@ def choose(room, seat: int, kernel, weights) -> List[int]:
             deals.extend(t.index[c[4]] for k in (1, 2, 3) for c in hands[(seat + k) % 4])
         kept = [a for k in kitties for a in (full - Counter(k)).elements()]
         left, top = zip(*(_public(t, k) for k in kitties))
-        out = (ctypes.c_double * (n * len(kitties)))()
+        out, aim = (ctypes.c_double * (n * len(kitties)))(), (room.config.score_threshold, room.config.score_step)
         kernel.kitty_values(ctypes.byref(t.c), sj_kernel._shorts(deals[75 * start:75 * (start + n)]), n, sj_kernel._shorts(kept),
                             sj_kernel._ints([sum(t.pts[a] for a in k) for k in kitties]), sj_kernel._ints([x for v in left for x in v]),
-                            sj_kernel._ints([x for v in top for x in v]), len(kitties), weights, room.config.score_threshold, room.config.score_step, out)
+                            sj_kernel._ints([x for v in top for x in v]), len(kitties), weights, *((FAR, FAR // 10) if value else aim), out)
+        if value:  # with such a threshold the program gives 2.5 (without points 3.5) less 0.0025 for each point
+            out = [value(round((2.5 - x) * 400) if x < 3 else 0, *aim, False) for x in out]
         return [out[n * i:n * (i + 1)] for i in range(len(kitties))]
 
     def means(kitties, n):
         return {k: sum(v) / n for k, v in zip(kitties, values(kitties, 0, n))}
 
-    seen = means(_starts(t, full, first, size), MANY)
+    aces = {a for a in full if t.aliases[a][0] == "A" and t.es[a]} if ace_rule else set()
+
+    def allowed(kitty):
+        """By `ace_rule` a side ace may go into the kitty only if that empties its suit."""
+        gone = {t.es[a] for a in aces & set(kitty)}
+        return not gone or all(t.es[a] not in gone for a in full - Counter(kitty))
+
+    if not allowed(first):  # the rule's kitty, with the lowest cards in place of its aces
+        low = sorted((a for a in (full - Counter(first)).elements() if t.es[a] and a not in aces), key=lambda a: (t.pts[a] > 0, t.ord[a]))
+        first = tuple(sorted([a for a in first if a not in aces] + low[:sum(a in aces for a in first)]))
+        if len(first) != size:
+            return base
+        base, want = [], Counter(first)
+        for c in hand:
+            if want[t.index[c.alias]] > 0:
+                want[t.index[c.alias]] -= 1
+                base.append(c.card_id)
+    seen = means([k for k in _starts(t, full, first, size) if allowed(k)], MANY)
     best = max(seen, key=seen.get)
     for _ in range(ROUNDS):
         if time.monotonic() > end:
             break
         swaps = {tuple(sorted((Counter(best) - Counter([out]) + Counter([into])).elements()))
                  for out in set(best) for into in full - Counter(best) if into != out and into < 52}
-        swaps = sorted(swaps - set(seen))
+        swaps = sorted(k for k in swaps - set(seen) if allowed(k))
         if not swaps:
             break
         rough = means(swaps, FEW)

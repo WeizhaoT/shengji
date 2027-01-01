@@ -33,7 +33,7 @@
     "best": {
       "file": "models/sj_net_v10.npz",
       "sha256": "dbbb160b45e803b6e9d5682650094402756dc8277f80721e855345b88ad376e7",
-      "result": "+0.258 ± 0.027 levels per hand against previous (400 new dev deals, both seatings, 1.2 s per play, 2026-12-31); +0.061 ± 0.018 against shengji_ai_v14 (800 other new dev deals)"
+      "result": "shengji_ai_v16: +0.006 ± 0.013 levels and +0.5 ± 0.4 points per hand against shengji_ai_v15 (900 new dev deals, both seatings, 300 sampled deals per play, 2026-12-31), no proven gain, chosen because it corrects errors people saw. shengji_ai_v15: +0.258 ± 0.027 levels against previous (400 new dev deals, 1.2 s per play); +0.061 ± 0.018 against shengji_ai_v14 (800 other new dev deals)"
     },
     "classic": {
       "result": "+0.050 ± 0.029 levels per hand against shengji_ai_v14_classic (300 new dev deals, both seatings, 0.6 s per play on an Apple M4, 2026-12-31), which had +0.138 ± 0.027 against shengji_ai_v10 (300 other new dev deals, 1 s)"

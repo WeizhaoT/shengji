@@ -1,7 +1,9 @@
-"""Trains the three small networks (sj_nets.h) that play the four seats inside the Shengji search of version 15: leads, answers to one card,
-answers to a pair.
+"""Trains the small networks (sj_nets.h) that play the four seats inside the Shengji search: leads, answers to one card, to a pair, and answers to a
+tractor or a throw by a hand that has too few cards of the suit.
 
-  python -m training.sj_nets --data training/data/sj_b --out sj_nets_weights.h
+  python -m training.sj_nets --data training/data/sj_b --out sj_nets_weights.h --many sj_many_weights.h
+
+Either header can be left out; the fourth network, used from version 18 on, has its own.
 
 Data, facts and loss are those of training/sj_tables.py. A network has 64 and 32 units and sees the facts of one play; softmax over the plays
 of a position learns to put its weight on plays that the search rates close to the best. Needs torch for training only.
@@ -21,6 +23,7 @@ from .sj_tables import collect, pointer, positions
 
 SIZES = (64, 32)
 MOST = 128
+MANY_FACTS = 54
 
 
 def read_pairs(path):
@@ -37,8 +40,23 @@ def read_pairs(path):
     return collect(found)
 
 
+def read_many(path):
+    """Answers to tractors and throws in a file, with too few cards of the suit: the same, for the judged plays only."""
+    kernel, found = playout_kernel.load("sj_playout_many.c", native=True), []
+    for led, t, mine, nt, seats, played, voids, out, top, dealer, kitty, score, loss, val in positions(path, range(2, 40)):
+        if len(set(played[:led])) == 1 or sum(t.es[a] == t.es[played[0]] for a in mine) >= led:
+            continue
+        plays = np.array(loss.plays[:47], np.int16)
+        n, cards, kinds, x = len(plays), np.zeros((48, led), np.int16), np.zeros(48, np.int32), np.zeros((48, MANY_FACTS), np.float32)
+        kernel.many_rows(ctypes.byref(t.c), pointer(mine), len(mine), nt, pointer(seats), led, pointer(played), pointer(voids), pointer(out), pointer(top),
+                         dealer, kitty, score, pointer(plays), n, pointer(cards), pointer(kinds), pointer(x), None)
+        if n > 1:
+            found.append((x[:n].copy(), kinds[:n].copy(), np.array([loss(c) for c in plays], np.float32), n, val))
+    return collect(found)
+
+
 def read(path):
-    return [*sj_tables.read(path), read_pairs(path)]
+    return [*sj_tables.read(path), read_pairs(path), read_many(path)]
 
 
 def fit(name, data, kinds, soft, epochs, device, sizes=SIZES, lr=2e-3, decay=2e-2, net_seed=0):
@@ -105,20 +123,25 @@ def fit(name, data, kinds, soft, epochs, device, sizes=SIZES, lr=2e-3, decay=2e-
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", nargs="+", required=True, help="folders of search-labelled sj positions")
-    p.add_argument("--out", required=True, help="the C header; sj_nets_weights.h is the one in use")
+    p.add_argument("--out", help="C header for leads, single cards and pairs; sj_nets_weights.h is the one in use")
+    p.add_argument("--many", help="C header for answers to tractors and throws; sj_many_weights.h is the one in use")
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--device", default="cpu")
     a = p.parse_args()
+    if not (a.out or a.many):
+        p.error("give --out, --many or both")
     import multiprocessing as mp
     files = sorted(f for d in a.data for f in glob.glob(f"{d}/*.npz") if ".tmp" not in f)
     with mp.get_context("spawn").Pool(a.workers) as pool:
-        leads, answers, pairs = zip(*pool.imap(read, files, 2))
-    nets = {}
-    for letter, name, data, kinds, soft in (("N", "leads", leads, 7, 0.05), ("A", "answers to one card", answers, 9, 0.03), ("P", "answers to a pair", pairs, 9, 0.05)):
-        layers = fit(name, data, kinds, soft, a.epochs, a.device)
-        nets.update(zip((letter + part for part in ("1", "1B", "2", "2B", "3")), layers))
-    sj_tables.write(a.out, nets, "training/sj_nets.py: three networks for sj_nets.h")
+        leads, answers, pairs, many = zip(*pool.imap(read, files, 2))
+    for out, jobs in ((a.out, (("N", "leads", leads, 7, 0.05), ("A", "answers to one card", answers, 9, 0.03), ("P", "answers to a pair", pairs, 9, 0.05))),
+                      (a.many, (("M", "answers to more cards", many, 9, 0.05),))):
+        nets = {}
+        for letter, name, data, kinds, soft in jobs if out else ():
+            nets.update(zip((letter + part for part in ("1", "1B", "2", "2B", "3")), fit(name, data, kinds, soft, a.epochs, a.device)))
+        if out:
+            sj_tables.write(out, nets, "training/sj_nets.py: networks for sj_nets.h")
 
 
 if __name__ == "__main__":

@@ -127,8 +127,7 @@ class V15Test(unittest.TestCase):
         with mock.patch.object(v15, "KERNEL", None):
             self.assertEqual(v15.ai_sj_bury(room, seat), v14.ai_sj_bury(room, seat))
 
-    def test_the_game_uses_it(self):
-        self.assertEqual(advanced_ai.SHENGJI_BOT_VERSION, os.getenv("SHENGJI_BOT_VERSION") or "v15")
+    def test_the_game_can_use_it(self):
         code = ("import advanced_ai, shengji_ai_v15 as v, unittest.mock as m\n"
                 "with m.patch.object(v, 'ai_sj_play', return_value=[7]) as f, m.patch.object(v, 'ai_sj_bury', return_value=[8]) as g:\n"
                 "    print(advanced_ai.ai_sj_play(1, 2, 3), f.call_args.args, advanced_ai.ai_sj_bury(4, 5), g.call_args.args)")

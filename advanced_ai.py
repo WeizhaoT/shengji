@@ -25,6 +25,7 @@ import importlib
 import math
 import os
 import random
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from game_engine import (
@@ -1774,91 +1775,94 @@ def _ai_dh_play_v1(room: DoubleHeartsRoom, seat: int, num_worlds: int = 48, max_
 # of people. DH_BOT_VERSION=v4: the same with an older network. net: dh_ai_net.py, a network beside the search, which passes and exposes like v2. v3: v4's predecessor, whose network has blind spots: seeing an ace of spades it often keeps the pig, so the AI leads the ace too
 # readily. v2: no network (dh_ai_v2.py); v1: the oldest.
 DH_BOT_VERSION = os.getenv("DH_BOT_VERSION", "v5").strip().lower()
-if DH_BOT_VERSION not in ("v1", "v2", "net", "v3", "v4", "v5"):
-    raise ValueError("DH_BOT_VERSION must be v1, v2, net, v3, v4 or v5")
+_DH_MODULES = {"v5": "dh_ai_v5", "v4": "dh_ai_v4", "v3": "dh_ai_v3", "net": "dh_ai_net", "v2": "dh_ai_v2", "v1": ""}
+if DH_BOT_VERSION not in _DH_MODULES:
+    raise ValueError("DH_BOT_VERSION must be one of " + ", ".join(_DH_MODULES))
 
 
-def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = None, max_horizon: int = 26) -> List[int]:
-    if DH_BOT_VERSION == "v1":
+# In the functions below `version` is the AI to ask, by default the one of DH_BOT_VERSION or SHENGJI_BOT_VERSION. The modules are imported when
+# first used: most of them import this one.
+def ai_dh_play(room: DoubleHeartsRoom, seat: int, num_worlds: Optional[int] = None, max_horizon: int = 26, version: Optional[str] = None) -> List[int]:
+    version = version or DH_BOT_VERSION
+    if version == "v1":
         return _ai_dh_play_v1(room, seat, num_worlds or 48, max_horizon)
-    if DH_BOT_VERSION in ("v4", "v5"):  # these modules import this one, so not at the top
-        return importlib.import_module("dh_ai_" + DH_BOT_VERSION).ai_dh_play(room, seat, num_worlds)
-    if DH_BOT_VERSION == "v3":
-        import dh_ai_v3
-        return dh_ai_v3.ai_dh_play(room, seat, num_worlds)
-    if DH_BOT_VERSION == "net":
-        import dh_ai_net
-        return dh_ai_net.ai_dh_play(room, seat, num_worlds)
-    import dh_ai_v2
-    return dh_ai_v2.ai_dh_play(room, seat, num_worlds)
+    return importlib.import_module(_DH_MODULES[version]).ai_dh_play(room, seat, num_worlds)
 
 
-def ai_dh_trade(room: DoubleHeartsRoom, seat: int) -> List[int]:
-    if DH_BOT_VERSION == "v1":
+def ai_dh_trade(room: DoubleHeartsRoom, seat: int, version: Optional[str] = None) -> List[int]:
+    version = version or DH_BOT_VERSION
+    if version == "v1":
         return _ai_dh_trade_v1(room, seat)
-    if DH_BOT_VERSION in ("v4", "v5"):
-        return importlib.import_module("dh_ai_" + DH_BOT_VERSION).ai_dh_trade(room, seat)
-    import dh_ai_v2
-    return dh_ai_v2.ai_dh_trade(room, seat)
+    return importlib.import_module(_DH_MODULES[version if version in ("v4", "v5") else "v2"]).ai_dh_trade(room, seat)
 
 
-def ai_dh_expose(room: DoubleHeartsRoom, seat: int) -> List[int]:
-    if DH_BOT_VERSION == "v1":
+def ai_dh_expose(room: DoubleHeartsRoom, seat: int, version: Optional[str] = None) -> List[int]:
+    version = version or DH_BOT_VERSION
+    if version == "v1":
         return _ai_dh_expose_v1(room, seat)
-    if DH_BOT_VERSION in ("v4", "v5"):
-        return importlib.import_module("dh_ai_" + DH_BOT_VERSION).ai_dh_expose(room, seat)
-    import dh_ai_v2
-    return dh_ai_v2.ai_dh_expose(room, seat)
+    return importlib.import_module(_DH_MODULES[version if version in ("v4", "v5") else "v2"]).ai_dh_expose(room, seat)
 
 
-# Shengji AIs side by side. The default is v15 (shengji_ai_v15): sampled deals played out by small networks, a searched kitty, and the opinion of
-# a large network. SHENGJI_BOT_VERSION=v15_classic is v15 without the large network, the strongest that needs no numpy; net (shengji_ai_net) and
-# v9 are the two defaults before it; v10, v8, v6, v5, v2 and v1 are older still.
-SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v15").strip().lower()
-_SJ_SEARCH = {"v15": "shengji_ai_v15", "v15_classic": "shengji_ai_v15_classic", "net": "shengji_ai_net", "v10": "shengji_ai_v10", "v9": "shengji_ai_v9"}
-if SHENGJI_BOT_VERSION == "v2":
-    import shengji_bot as _sj
-elif SHENGJI_BOT_VERSION == "v8" or SHENGJI_BOT_VERSION in _SJ_SEARCH:
-    import shengji_ai_v8 as _sj
-elif SHENGJI_BOT_VERSION == "v6":
-    import shengji_ai_v6 as _sj
-elif SHENGJI_BOT_VERSION == "v5":
-    import shengji_ai_v5 as _sj
-elif SHENGJI_BOT_VERSION == "v1":
-    import shengji_ai as _sj
-else:
-    raise ValueError("SHENGJI_BOT_VERSION must be v1, v2, v5, v6, v8, v9, v10, net, v15_classic, or v15")
+# Shengji AIs side by side. The default is v16 (shengji_ai_v16): sampled deals played out by small networks, a searched kitty, the opinion of a
+# large network, and the partner's signals. v17 judges the sampled deals to the point; v18 also answers tractors and throws in them by a network.
+# v15, net (shengji_ai_net) and v9 are the defaults before; v15_classic is v15 without the large network, the strongest that needs no numpy; the
+# others are older or were never the default.
+SHENGJI_BOT_VERSION = os.getenv("SHENGJI_BOT_VERSION", "v16").strip().lower()
+_SJ_MODULES = {**{v: "shengji_ai_" + v for v in ("v18", "v17", "v16", "v15", "v15_classic", "v14", "v13", "net", "v10", "v9", "v8", "v6", "v5")},
+               "v2": "shengji_bot", "v1": "shengji_ai"}
+if SHENGJI_BOT_VERSION not in _SJ_MODULES:
+    raise ValueError("SHENGJI_BOT_VERSION must be one of " + ", ".join(_SJ_MODULES))
 
-ai_sj_call = _sj.ai_sj_call
-ai_sj_bury = _sj.ai_sj_bury
-ai_sj_play = _sj.ai_sj_play
-if SHENGJI_BOT_VERSION in _SJ_SEARCH:  # imported when first used: the loader of the networks needs this module
-    def ai_sj_bury(room, seat):
-        return importlib.import_module(_SJ_SEARCH[SHENGJI_BOT_VERSION]).ai_sj_bury(room, seat)
 
-    def ai_sj_play(room, seat, time_budget_s=2.2, max_iters=None):
-        return importlib.import_module(_SJ_SEARCH[SHENGJI_BOT_VERSION]).ai_sj_play(room, seat, time_budget_s, max_iters)
+def _sj_base(version: str):
+    """Where a version's trump calling comes from. Loads quickly: the server asks for calls without a thread."""
+    return importlib.import_module(_SJ_MODULES[version if version in ("v6", "v5", "v2", "v1") else "v8"])
+
+
+_sj = _sj_base(SHENGJI_BOT_VERSION)
+
+
+def ai_sj_call(room, seat, version=None):
+    return _sj_base(version or SHENGJI_BOT_VERSION).ai_sj_call(room, seat)
+
+
+def ai_sj_bury(room, seat, version=None):
+    return importlib.import_module(_SJ_MODULES[version or SHENGJI_BOT_VERSION]).ai_sj_bury(room, seat)
+
+
+def ai_sj_play(room, seat, time_budget_s=2.2, max_iters=None, version=None):
+    return importlib.import_module(_SJ_MODULES[version or SHENGJI_BOT_VERSION]).ai_sj_play(room, seat, time_budget_s, max_iters)
+
+
 clone_sj_view_for_ai = _sj.clone_sj_view_for_ai
+_NAMES = {True: {"net": "v2＋网络"}, False: {"net": "v10＋网络", "v15_classic": "v15 传统"}}  # DoubleHearts?
 
 
-def bot_version(room) -> str:
+def bot_choices(room) -> Dict[str, str]:
+    """The versions that can play in this room, newest first: {version: its name for people}."""
+    dh = isinstance(room, DoubleHeartsRoom)
+    return {v: _NAMES[dh].get(v, v) for v in (_DH_MODULES if dh else _SJ_MODULES)}
+
+
+def bot_version(room, version: Optional[str] = None) -> str:
     """The AI that plays in this room, for people to read, by its name in training/versions.json. If a weaker one has to step in, it says so."""
+    names = bot_choices(room)
     if isinstance(room, DoubleHeartsRoom):
-        if DH_BOT_VERSION in ("v1", "v2"):
-            return DH_BOT_VERSION
+        version = version or DH_BOT_VERSION
+        if version in ("v1", "v2"):
+            return version
         import dh_ai_net, dh_ai_v3, dh_ai_v4, dh_ai_v5
         nets = {"v5": dh_ai_v5.NETS, "v4": dh_ai_v4.NETS, "v3": dh_ai_v3.NET, "net": dh_ai_net.NET}
-        chain = list(nets)[list(nets).index(DH_BOT_VERSION):]
-        names = {"net": "v2＋网络"}
+        chain = list(nets)[list(nets).index(version):]
         plays = next((v for v in chain if nets[v] is not None and dh_ai_net.trained_for(room.config)), "v2")
-        wanted = names.get(DH_BOT_VERSION, DH_BOT_VERSION)
-        return wanted if plays == DH_BOT_VERSION else f"{names.get(plays, plays)}（{wanted} 不可用）"
-    name = {"net": "v10＋网络", "v15_classic": "v15 传统"}.get(SHENGJI_BOT_VERSION, SHENGJI_BOT_VERSION)
-    if SHENGJI_BOT_VERSION.startswith("v15") and importlib.import_module("shengji_ai_v15").KERNEL is None:
-        return name + "（缺编译器）"
-    if SHENGJI_BOT_VERSION in ("v15", "net") and not importlib.import_module("shengji_ai_net").usable(room):
-        return name + "（缺大网络）"
-    return name
+        return names[version] if plays == version else f"{names[plays]}（{names[version]} 不可用）"
+    version = version or SHENGJI_BOT_VERSION
+    number = int(re.sub(r"\D", "", version) or 10)
+    if number >= 13 and importlib.import_module("shengji_ai_v15").KERNEL is None:
+        return names[version] + "（缺编译器）"
+    if (number >= 13 or version == "net") and version != "v15_classic" and not importlib.import_module("shengji_ai_net").usable(room):
+        return names[version] + "（缺大网络）"
+    return names[version]
 
 
 decode_partner_signals = _sj.decode_partner_signals

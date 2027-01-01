@@ -103,6 +103,47 @@ button.main {
   font-weight: 700;
 }
 
+/* Which AI plays on each seat */
+#versions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  align-items: center;
+  padding: 7px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+}
+#versions-title {
+  grid-column: span 2;
+  color: #94a3b8;
+}
+#versions label {
+  min-width: 0;
+  font-size: 12px;
+}
+#versions label span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e2e8f0;
+}
+#versions label.all {
+  grid-column: span 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#versions label.all span {
+  flex: none;
+}
+#versions select {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 4px;
+  color: #93c5fd;
+}
+
 /* All four hands */
 #hands {
   display: flex;

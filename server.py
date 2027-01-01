@@ -245,24 +245,30 @@ class BaseConnectionManager:
 
     def _snapshot_search(self, seat: int, mode: str = "PLAY") -> Callable[[], List[int]]:
         """The AI's search (PLAY; sj also BURY, dh also TRADE and EXPOSE) on a copy of the room: call under the lock, run the result in a thread."""
+        version = self._version(seat)
         if self.game_type == "shengji":
             view = clone_sj_view_for_ai(self.room, seat)
             if mode == "BURY":
-                return lambda: ai_sj_bury(view, seat)
-            return self._noted(seat, lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET))
+                return lambda: ai_sj_bury(view, seat, version=version)
+            return self._noted(seat, lambda: ai_sj_play(view, seat, SJ_PLAY_BUDGET, version=version))
         view = copy.deepcopy(self.room)
         search = {"PLAY": ai_dh_play, "TRADE": ai_dh_trade, "EXPOSE": ai_dh_expose}[mode]
-        return self._noted(seat, lambda: search(view, seat)) if mode == "PLAY" else lambda: search(view, seat)
+        return self._noted(seat, lambda: search(view, seat, version=version)) if mode == "PLAY" else lambda: search(view, seat, version=version)
+
+    def _version(self, seat: int) -> Optional[str]:
+        """The AI to ask for this seat; None is the game's default."""
+        return self.bot_table.playing[seat] if self.bot_table else None
 
     def _noted(self, seat: int, search: Callable[[], List[int]]) -> Callable[[], List[int]]:
         """The search, which also notes how long it took and (sj) how many deals it played out: a strange play may come from a busy computer."""
         key = (len(self.room.trick_history), seat)
         alias = {c.card_id: c.alias for c in self.room.seats[seat].hand}
+        version = {"version": self.bot_table.versions[seat]} if self.bot_table else {}
 
         def run() -> List[int]:
             start, SJ_SEARCH.deals = time.perf_counter(), 0
             ids = search()
-            note = {"cards": sorted(alias.get(i, "?") for i in ids), "seconds": round(time.perf_counter() - start, 2)}
+            note = {"cards": sorted(alias.get(i, "?") for i in ids), "seconds": round(time.perf_counter() - start, 2), **version}
             if self.game_type == "shengji":
                 note["deals"] = SJ_SEARCH.deals
             self.thoughts[key] = note
@@ -324,7 +330,7 @@ class BaseConnectionManager:
         if self.game_type == "shengji":
             view = clone_sj_view_for_ai(self.room, seat)
             if mode == "CALL":
-                return ai_sj_call(view, seat)
+                return ai_sj_call(view, seat, version=self._version(seat))
         return []
 
     @staticmethod
@@ -992,7 +998,7 @@ class ConnectionManager(BaseConnectionManager):
                 "frameId": room.frame_id,
                 "frameNum": room.frame_num + 1,
                 "config": room.config.to_dict(),
-                "botVersion": self.bot_table.version if self.bot_table else DH_BOT_VERSION,
+                "botVersion": self.bot_table.version_names() if self.bot_table else DH_BOT_VERSION,
                 "seats": [
                     {
                         "seat": i,
@@ -1146,7 +1152,7 @@ class ShengjiConnectionManager(BaseConnectionManager):
                 "frameId": room.frame_id,
                 "frameNum": room.frame_num + 1,
                 "config": room.config.to_dict(),
-                "botVersion": self.bot_table.version if self.bot_table else SHENGJI_BOT_VERSION,
+                "botVersion": self.bot_table.version_names() if self.bot_table else SHENGJI_BOT_VERSION,
                 "seats": [
                     {
                         "seat": i,

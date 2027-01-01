@@ -505,7 +505,7 @@ class MonitorTest(unittest.TestCase):
         state = monitor.State(argparse.Namespace(live=None, runs=[], data=[], results=[]))
         name = lambda game, a, b="auto": state.side({"game": game, "a": a, "b": b}, "a")
         self.assertEqual([name("dh", "@dh_best"), name("dh", "module:dh_ai_v4?worlds=1600"), name("dh", "current")], ["v5", "v4（每步最多 1,600 副）", "v1"])
-        self.assertEqual(name("sj", "@sj_best?sec=1", "@sj_classic?sec=1.0"), "v15")
+        self.assertEqual(name("sj", "@sj_best?sec=1", "@sj_classic?sec=1.0"), "v16")
         self.assertEqual(name("sj", "@sj_classic?sec=1", "@sj_classic?sec=2"), "v15 传统版（每步 1 秒）")  # the time is the difference
 
 

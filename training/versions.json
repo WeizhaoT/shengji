@@ -48,8 +48,14 @@
        "what": "模拟时四家改由一个小网络出牌；自己最后四墩精确算，不甩会被压住的牌；出法淘汰得更晚（v11、v12 的改动都在里面）。"},
       {"name": "v14", "env": "v14", "after": "v13", "specs": ["module:shengji_ai_v14"], "kind": "深度学习", "date": "12-31", "status": "没当过默认",
        "what": "模拟时改用两张学出来的打分表领牌和跟牌，比小网络更准，也更快。", "traditional": {"module:shengji_ai_v14_classic": "v14 传统版"}},
-      {"name": "v15", "env": "v15", "after": "v14", "specs": ["module:shengji_ai_v15"], "kind": "深度学习", "date": "12-31", "now": true,
-       "what": "打分表换成三个小网络（领牌、跟单张、应对子），用 v14 重新打的标签训练；埋底也用模拟来选。", "traditional": {"module:shengji_ai_v15_classic": "v15 传统版"}}
+      {"name": "v15", "env": "v15", "after": "v14", "specs": ["module:shengji_ai_v15"], "kind": "深度学习", "date": "12-31", "status": "12-31 的默认",
+       "what": "打分表换成三个小网络（领牌、跟单张、应对子），用 v14 重新打的标签训练；埋底也用模拟来选。", "traditional": {"module:shengji_ai_v15_classic": "v15 传统版"}},
+      {"name": "v16", "env": "v16", "after": "v15", "specs": ["module:shengji_ai_v16", "module:trial_v16"], "kind": "深度学习", "date": "12-31", "now": true,
+       "what": "改掉三处真人指出的错误：队友应 A 时给的信号算数，副牌 A 不再随便埋底，缺门时多比较几种垫法。牌力和 v15 分不出高下。"},
+      {"name": "v17", "env": "v17", "after": "v16", "specs": ["module:shengji_ai_v17"], "kind": "深度学习", "date": "01-01", "status": "还没当过默认",
+       "what": "知道模拟得分有多大误差：门槛附近的每一分都算数，级数不变时也争取多得分；选埋底用同样的打分。"},
+      {"name": "v18", "env": "v18", "after": "v17", "specs": ["module:shengji_ai_v18", "module:trial_v18b"], "kind": "深度学习", "date": "01-01", "status": "等用户决定是否设为默认",
+       "what": "模拟时有人领拖拉机或甩牌、跟牌的人这门不够，改由第四个小网络决定垫什么、毙不毙；以前的手写规则几乎从不毙。"}
     ],
     "matches": [
       {"a": "v8", "b": "v6", "margin": 0.070, "se": 0.024, "deals": 400, "sec": 0.6},
@@ -69,7 +75,13 @@
       {"a": "v14", "b": "v13", "margin": 0.090, "se": 0.033, "deals": 300, "sec": 1.0},
       {"a": "v14", "b": "v10＋网络", "margin": 0.104, "se": 0.025, "deals": 400, "sec": 1.2},
       {"a": "v15", "b": "v14", "margin": 0.061, "se": 0.018, "deals": 800, "sec": 1.2},
-      {"a": "v15", "b": "v10＋网络", "margin": 0.258, "se": 0.027, "deals": 400, "sec": 1.2}
+      {"a": "v15", "b": "v10＋网络", "margin": 0.258, "se": 0.027, "deals": 400, "sec": 1.2},
+      {"a": "v16", "b": "v15", "margin": 0.006, "se": 0.013, "deals": 900},
+      {"a": "v16", "b": "v15", "margin": -0.022, "se": 0.020, "deals": 500, "sec": 0.6},
+      {"a": "v17", "b": "v16", "margin": 0.048, "se": 0.019, "deals": 600, "sec": 0.6},
+      {"a": "v17", "b": "v16", "margin": 0.021, "se": 0.016, "deals": 900},
+      {"a": "v17", "b": "v16", "margin": 0.003, "se": 0.011, "deals": 1500, "sec": 2.2},
+      {"a": "v18", "b": "v17", "margin": 0.054, "se": 0.019, "deals": 600}
     ]
   }
 }

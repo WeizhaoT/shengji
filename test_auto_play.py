@@ -138,7 +138,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         manager, room = self.manager, self.manager.room
         seat = room.current_turn
         for think, delay in ((0.3, 0.3), (0.1, 0.4), (0.4, 0.1)):
-            def slow(view, seat, *_):
+            def slow(view, seat, *_, **version):
                 time.sleep(think)
                 return [1]
 

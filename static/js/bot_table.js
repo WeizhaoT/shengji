@@ -11,6 +11,7 @@ window.BotTable = (function () {
       frame: (n) => `第 ${n} 局`, running: "进行中", paused: "已暂停", replay: "回放",
       at: (trick, move) => (trick ? `第 ${trick} 墩 第 ${move} 手` : "开局手牌"),
       dirs: ["南", "东", "北", "西"], count: (n) => `${n} 张`, dealer: "庄", caller: "主", kitty: "底牌", none: "无手牌",
+      versions: "AI 版本", all: "全部改为", mixed: "各不相同", loading: "加载中…", change: "从下一手起生效",
     },
     en: {
       title: "Four bots", pause: "Pause", resume: "Resume", live: "Back to live", start: "0",
@@ -18,6 +19,7 @@ window.BotTable = (function () {
       frame: (n) => `Frame ${n}`, running: "Running", paused: "Paused", replay: "Replay",
       at: (trick, move) => (trick ? `trick ${trick}, play ${move}` : "opening hands"),
       dirs: ["S", "E", "N", "W"], count: (n) => `${n} cards`, dealer: "D", caller: "T", kitty: "Kitty", none: "No cards",
+      versions: "AI versions", all: "Set all to", mixed: "mixed", loading: "loading…", change: "Takes effect with the next play",
     },
   };
   const $ = (id) => document.getElementById(id);
@@ -46,13 +48,17 @@ window.BotTable = (function () {
     return f ? f.steps : 0;
   }
 
+  /** Which AI each seat has, or had at the moment on screen. */
+  const versions = () => (past && past.view.versions) || live.botTable.versions;
+
   /** The state as the game page expects it for the seat we look from. The names on the table say which AI plays there. */
   function seen() {
     const s = past ? past.view : live;
+    const ai = versions();
     const me = s.seats[seat];
     return {
       ...s,
-      seats: s.seats.map((info, i) => info && { ...info, name: `${info.name} ${live.botTable.versions[i]}` }),
+      seats: s.seats.map((info, i) => info && { ...info, name: `${info.name} ${ai[i]}` }),
       yourSeat: seat,
       myHand: me ? me.hand : [],
       myTradeSubmitted: Boolean(me && me.tradeSubmitted),
@@ -142,6 +148,7 @@ window.BotTable = (function () {
 
   function refreshHands(t) {
     const s = past ? past.view : live;
+    const ai = versions();
     const rows = s.seats.map((info, i) => {
       if (!info) return null;
       const box = make("div", `hand seat${i === seat ? " me" : ""}`);
@@ -149,7 +156,7 @@ window.BotTable = (function () {
       head.appendChild(make("span", "dir", t.dirs[(i - seat + 4) % 4]));
       if (info.team !== undefined) head.appendChild(make("span", `team ${info.team ? "b" : "a"}`));
       head.appendChild(make("span", "", info.name));
-      head.appendChild(make("span", "version", live.botTable.versions[i]));
+      head.appendChild(make("span", "version", ai[i]));
       if (s.dealer === i) head.appendChild(make("span", "tag", t.dealer));
       if (s.callSeat === i) head.appendChild(make("span", "tag", t.caller));
       head.appendChild(make("span", "count", t.count(info.hand.length)));
@@ -165,6 +172,51 @@ window.BotTable = (function () {
       rows.push(box);
     }
     $("hands").replaceChildren(...rows.filter(Boolean));
+  }
+
+  /** Lists to choose the AI of each seat from. They are only changed, never made anew, because one may be open. */
+  function fill(select, options) {
+    const key = JSON.stringify(options);
+    if (select.dataset.options === key) return;
+    select.dataset.options = key;
+    select.replaceChildren(...options.map(([value, name]) => {
+      const el = make("option", "", name);
+      el.value = value;
+      el.disabled = el.hidden = value === "";
+      return el;
+    }));
+  }
+
+  const choose = (list) => client.send({ type: "VERSIONS", versions: list });
+
+  const seatLists = [0, 1, 2, 3].map((i) => {
+    const label = make("label");
+    const list = make("select");
+    label.append(make("span"), list);
+    list.addEventListener("change", () => {
+      choose(seatLists.map((x) => x.value));
+      list.blur();
+    });
+    $("versions").appendChild(label);
+    return list;
+  });
+  $("version-all").addEventListener("change", (ev) => {
+    choose(Array(4).fill(ev.target.value));
+    ev.target.blur();
+  });
+
+  function refreshVersions(t) {
+    const { chosen, choices, loading } = live.botTable;
+    $("versions-title").textContent = `${t.versions} · ${loading ? t.loading : t.change}`;
+    $("all-label").textContent = t.all;
+    fill($("version-all"), [["", t.mixed], ...choices]);
+    $("version-all").value = chosen.every((v) => v === chosen[0]) ? chosen[0] : "";
+    seatLists.forEach((list, i) => {
+      const info = live.seats[i];
+      list.previousSibling.textContent = `${t.dirs[(i - seat + 4) % 4]} ${info ? info.name : ""}`;
+      fill(list, choices);
+      list.value = chosen[i];
+    });
   }
 
   function refresh() {
@@ -211,6 +263,7 @@ window.BotTable = (function () {
       tricks.push(el);
     }
     $("tricks").replaceChildren(...tricks);
+    refreshVersions(t);
     refreshHands(t);
   }
 

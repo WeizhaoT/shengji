@@ -2,7 +2,8 @@
 
 Each bot has a connection of its own, like the ?test=1 page: it is sent what its seat may see and acts through the
 same messages as a person. The watching pages are sent every hand, can stop the table and can step back through
-what was played; nothing of that reaches the bots. The table also stands still while nobody is watching.
+what was played; nothing of that reaches the bots. They choose which version of the AI plays on each seat. The table also
+stands still while nobody is watching.
 """
 from __future__ import annotations
 
@@ -14,7 +15,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from advanced_ai import bot_version
+import advanced_ai
+from advanced_ai import bot_choices, bot_version
+from game_engine import DoubleHeartsRoom
 
 NAMES_FILE = Path(__file__).parent / "static" / "js" / "bot_names.js"
 KEPT_FRAMES = 12  # how many frames can be replayed
@@ -134,12 +137,16 @@ class BotTable:
         self.between_frames = between_frames  # seconds to look at the result
         self.paused = False
         self.bots: List[Bot] = []
-        self.version = ""  # of the AI, the same for all four
+        default = advanced_ai.DH_BOT_VERSION if isinstance(manager.room, DoubleHeartsRoom) else advanced_ai.SHENGJI_BOT_VERSION
+        self.playing: List[str] = [default] * 4  # the AI of each seat, as in advanced_ai.bot_choices
+        self.chosen = self.playing  # the same, but already changed while a newly chosen AI is being loaded
+        self.versions: List[str] = [default] * 4  # the names of those that play; they say if a weaker one has to step in
+        self.loading: Optional[asyncio.Task] = None
         self.frames: deque = deque(maxlen=KEPT_FRAMES)  # {"frameId", "frameNum", "steps": [state as JSON, ...]}
 
     async def open(self) -> None:
         self.manager.stop_clock()  # until somebody watches
-        self.version = await asyncio.to_thread(bot_version, self.manager.room)  # loads the AI, which can take a while
+        self.versions = await self.load(self.playing)
         names, avatars = random.sample(bot_names(), 4), random.sample(range(20), 4)
         for seat in range(4):
             bot = Bot(self, seat)
@@ -147,6 +154,39 @@ class BotTable:
             bot.conn_id = await self.manager.connect(bot, None)
             await self.manager.handle_message(bot.conn_id, json.dumps(
                 {"type": "SITDOWN", "seat": seat, "name": names[seat], "avatar": avatars[seat]}))
+
+    async def load(self, versions: List[str]) -> List[str]:
+        """Get these AIs ready, in a thread because that can take a while, and return their names."""
+        return await asyncio.to_thread(lambda: [bot_version(self.manager.room, v) for v in versions])
+
+    async def choose(self, versions: Any) -> None:
+        """From their next move on the four seats are played by these AIs. A bot that is thinking already still answers itself."""
+        if not isinstance(versions, list) or len(versions) != 4 or not all(isinstance(v, str) for v in versions) or set(versions) - set(bot_choices(self.manager.room)):
+            return
+        self.chosen = versions
+        await self.manager.broadcast_sync()
+
+        async def change() -> None:
+            try:
+                names, failed = await self.load(versions), None
+            except Exception as e:  # the table goes on with the AIs that it has
+                names, failed = [], f"{type(e).__name__}: {e}"
+            async with self.manager._get_lock():
+                if self.chosen is not versions:
+                    return  # the choice has been changed again
+                if failed:
+                    self.chosen = self.playing
+                    self.manager.log(f"AI versions {versions} cannot be loaded: {failed}")
+                else:
+                    self.playing, self.versions = versions, names
+                    self.manager.log("AI versions by seat: " + ", ".join(names))
+                await self.manager.broadcast_sync()
+
+        self.loading = asyncio.create_task(change())
+
+    def version_names(self) -> str:
+        """For the log: one name, or the four by seat."""
+        return self.versions[0] if len(set(self.versions)) == 1 else " / ".join(self.versions)
 
     def is_bot(self, conn_id: str) -> bool:
         return isinstance(self.manager.sockets.get(conn_id), Bot)
@@ -185,6 +225,8 @@ class BotTable:
                 if todo is not None:
                     bot.asked = todo[0]
                     bot.say("READY")
+        elif kind == "VERSIONS":
+            await self.choose(msg.get("versions"))
         elif kind == "REPLAY":
             await self.replay(conn_id, msg.get("frameId"), msg.get("step"))
         return kind != "SYNC_REQUEST"
@@ -200,7 +242,9 @@ class BotTable:
         view = self.manager.room.snapshot_for_seat(None, reveal_all=True)
         self.record(view)
         frames = [{"frameId": f["frameId"], "frameNum": f["frameNum"], "steps": len(f["steps"])} for f in self.frames]
-        return {**view, "botTable": {"paused": self.paused, "frames": frames, "versions": [self.version] * 4}}
+        choices = list(bot_choices(self.manager.room).items())
+        return {**view, "botTable": {"paused": self.paused, "frames": frames, "versions": self.versions, "chosen": self.chosen,
+                                     "loading": self.chosen is not self.playing, "choices": choices}}
 
     def record(self, view: Dict[str, Any]) -> None:
         """Keep the state after every move: step 0 is the start of play, step 4k the k-th trick once it is complete."""
@@ -210,4 +254,4 @@ class BotTable:
         if step == 0 and not (self.frames and self.frames[-1]["frameId"] == view["frameId"]):
             self.frames.append({"frameId": view["frameId"], "frameNum": view["frameNum"] + 1, "steps": []})
         if self.frames and self.frames[-1]["frameId"] == view["frameId"] and step == len(self.frames[-1]["steps"]):
-            self.frames[-1]["steps"].append(json.dumps(view, ensure_ascii=False))
+            self.frames[-1]["steps"].append(json.dumps({**view, "versions": self.versions}, ensure_ascii=False))

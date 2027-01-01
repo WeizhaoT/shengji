@@ -324,12 +324,14 @@ def _simulate_from_root_v8(
     ts, tr, aliases,
     es_str_table,
     rule=None,
+    value=None,
 ) -> float:
+    value = value or v5._eval_v5_terminal
     if sj_kernel.KERNEL is not None:
         play = root_play if base_lead_i else _unbeaten_part(root_play, hands_0, seat, a_es, ts, tr, aliases, es_str_table)
         def_score = sj_kernel.playout(sj_kernel.trump(ts, tr), hands_0, base_trick_i, play, base_voids_m, base_rem_cnt,
                                       base_top_ord, base_def_score, seat, dealer_team, k_pts, *(rule or (_PARAMS_C,)))
-        return v5._eval_v5_terminal(def_score, threshold, step, i_am_defender)
+        return value(def_score, threshold, step, i_am_defender)
     hands = [list(hands_0[0]), list(hands_0[1]), list(hands_0[2]), list(hands_0[3])]
     trick = [(s, list(cs)) for s, cs in base_trick_i]
     lead = list(base_lead_i)
@@ -418,7 +420,7 @@ def _simulate_from_root_v8(
         sc_lead = [SCard(j, aliases[ai]) for j, ai in enumerate(last_lead_cards)]
         def_score += k_pts * kitty_multiplier(sc_lead, ts, tr)
 
-    return v5._eval_v5_terminal(def_score, threshold, step, i_am_defender)
+    return value(def_score, threshold, step, i_am_defender)
 
 
 SEARCH = threading.local()  # .deals: how many deals the last search in this thread played out
@@ -486,6 +488,7 @@ def ai_sj_play(
     on_deal: Optional[Callable[[List[int]], None]] = None,
     least: float = 4,
     latest: float = 0.0,
+    value: Optional[Callable[[int, int, int, bool], float]] = None,
 ) -> List[int]:
     """Paired CRN + Statistical Paired-SE Racing + Fast Suit-Master Scan.
 
@@ -498,6 +501,7 @@ def ai_sj_play(
     `bonus(play)`, in levels, is added to every result of a play, so that it decides between plays that are about as good.
     `on_deal(kitty)` is told the buried cards of every sampled deal (their numbers in the tables of the trump) before it is played.
     `least` deals are played even if the time is over, on a busy computer, but none after the moment `latest` (as time.perf_counter() counts).
+    `value(defenders' points, threshold, step, attacking)`: what the end of a sampled deal is worth, in place of shengji_ai_v5._eval_v5_terminal.
     """
     start, SEARCH.deals = time.perf_counter(), 0
     deadline = start + max(0.05, float(time_budget_s))
@@ -643,7 +647,7 @@ def ai_sj_play(
                 base_trick_i, base_lead_i, base_voids_m, base_def_score,
                 seat, dealer_team, i_am_defender, threshold, step,
                 base_rem_cnt, base_top_ord, suit_desc,
-                a_es, a_ord, a_pts, a_is_j, a_is_a, ts, tr, aliases, es_str_table, rule,
+                a_es, a_ord, a_pts, a_is_j, a_is_a, ts, tr, aliases, es_str_table, rule, value,
             )
             world_vals.append((idx, sc))
         if aborted:
