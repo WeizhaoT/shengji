@@ -1529,32 +1529,41 @@
     const trumpSuit = state.trumpSuit;
     const trumpRank = state.trumpRank;
     let prevEff = null;
-    const html = hand.map((c, idx) => {
+    // A card keeps its element as long as it is in the hand: a click is not lost when news from the table arrives between
+    // pressing and releasing the button.
+    const old = new Map();
+    container.querySelectorAll(".hand-card").forEach((el) => old.set(el.dataset.key, el));
+    hand.forEach((c, idx) => {
       const eff = effectiveSuit(c.alias, trumpSuit, trumpRank);
-      const gapCls = prevEff !== null && eff !== prevEff ? " suit-gap" : "";
-      prevEff = eff;
-      const selCls = selectedCardIds.has(c.id) ? " selected" : "";
       const pts = cardPoints(c.alias);
       const isT = isTrumpCard(c.alias, trumpSuit, trumpRank);
-      return `
-        <div class="hand-card${gapCls}${selCls}" data-cid="${c.id}" style="z-index:${idx + 1}">
+      const key = `${c.id}:${c.alias}:${isT}:${lang}`;
+      let el = old.get(key);
+      old.delete(key);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "hand-card";
+        el.dataset.cid = c.id;
+        el.dataset.key = key;
+        el.innerHTML = `
           <img src="${cardSrc(c.alias)}" alt="${c.alias}" draggable="false" />
           ${isT ? `<span class="card-trump-dot">${lang === "zh" ? "主" : "T"}</span>` : ""}
           ${pts > 0 ? `<span class="card-pt-badge">${pts}</span>` : ""}
-        </div>
-      `;
-    }).join("");
-    container.innerHTML = html;
-
-    if (!watch) container.querySelectorAll(".hand-card").forEach((el) => {
-      el.onclick = () => {
-        const cid = parseInt(el.dataset.cid, 10);
-        if (selectedCardIds.has(cid)) selectedCardIds.delete(cid);
-        else selectedCardIds.add(cid);
-        renderActions(state.yourSeat);
-        el.classList.toggle("selected", selectedCardIds.has(cid));
-      };
+        `;
+        if (!watch) el.onclick = () => {
+          if (selectedCardIds.has(c.id)) selectedCardIds.delete(c.id);
+          else selectedCardIds.add(c.id);
+          renderActions(state.yourSeat);
+          el.classList.toggle("selected", selectedCardIds.has(c.id));
+        };
+      }
+      el.classList.toggle("suit-gap", prevEff !== null && eff !== prevEff);
+      el.classList.toggle("selected", selectedCardIds.has(c.id));
+      el.style.zIndex = String(idx + 1);
+      prevEff = eff;
+      if (container.children[idx] !== el) container.insertBefore(el, container.children[idx] || null);
     });
+    old.forEach((el) => el.remove());
     layoutHandCards();
   }
 

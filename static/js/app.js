@@ -556,26 +556,6 @@
     });
   }
 
-  function layoutPlayerPanel(el, avtH) {
-    const avtGrowth = Math.floor((avtH - 200) * 0.6);
-    const avtScale = 150 + proj(0, avtGrowth, 30);
-    const nameGrowth = Math.floor((avtH - 200) * 0.4);
-    const nameH = 20 + proj(0, nameGrowth, 20);
-    const avt = el.querySelector(".player-avatar");
-    const nm = el.querySelector(".player-name");
-    Object.assign(avt.style, {
-      left: `${Math.floor((200 - avtScale) / 2)}px`,
-      top: "30px",
-      width: `${avtScale}px`,
-      height: `${avtScale}px`,
-    });
-    Object.assign(nm.style, {
-      height: `${nameH}px`,
-      lineHeight: `${nameH}px`,
-    });
-    return 30 + Math.floor(avtScale / 2); // getAvtCenterY
-  }
-
   function computeHandLayout(n) {
     const cardW = 114;
     const minStep = 24;
@@ -592,83 +572,60 @@
     return { step, x0 };
   }
 
+  let box = 1; // size of the boxes beside the table, as a share of 200 x 160
+
   function layoutGame() {
     const w = fullWindow.clientWidth - 40;
     const h = fullWindow.clientHeight - 40;
     if (w <= 0 || h <= 0) return;
 
-    const minTopH = 200;
-    const minBotH = 200;
-    const leftW = 200;
-    const rightW = 200;
+    // The boxes are drawn 200 wide and shown at `box` times that size, smaller on small screens (see applyLayout).
+    const colW = Math.ceil(200 * box);
+    const infoH = Math.ceil(160 * box);
+    const assetH = Math.ceil(200 * box);
+    const gap = Math.ceil(10 * box);
 
-    const extraH = h - minTopH - minBotH - 360;
-    const avtH = proj(200, 200 + Math.floor((extraH * 0.4) / 2), 250);
-    const topH = Math.max(minTopH, avtH);
-    const botH = Math.max(minBotH, avtH);
-
+    const topH = assetH;
+    const botH = 200;
     const cy0 = topH;
     const cy1 = h - botH;
-    const cx0 = leftW;
-    const cx1 = w - rightW;
+    // A player's field is as wide as its name and score need, so the table begins beside the widest of them.
+    const sideW = Math.max(colW, ...[0, 1, 3].map((r) => playerEls[r].offsetWidth));
+    currentHandPanelW = Math.max(720, Math.min(1160, w - 2 * sideW - 20));
+    const cx0 = sideW + gap;
+    const cx1 = w - sideW - gap;
     const cw = cx1 - cx0;
     const ch = cy1 - cy0;
     const midY = Math.floor((cy0 + cy1) / 2);
+    const northX = Math.floor(w / 2);
 
-    const avtCenterY = layoutPlayerPanel(playerEls[0], avtH);
-    layoutPlayerPanel(playerEls[1], avtH);
-    layoutPlayerPanel(playerEls[2], avtH);
-    layoutPlayerPanel(playerEls[3], avtH);
+    // Side columns: the cards a player has won, with the player below them.
+    const sideH = playerEls[3].offsetHeight;
+    const selfH = playerEls[0].offsetHeight;
+    const besideHand = playerEls[0].offsetWidth <= (w - currentHandPanelW) / 2;
+    const selfTop = besideHand ? h - selfH : h - 215 - selfH; // on a narrow page above the hand
+    const sideTop = Math.max(
+      infoH + 2 * gap,
+      Math.min(midY - Math.floor((assetH + gap + sideH) / 2), selfTop - 2 * gap - assetH - gap - sideH)
+    );
+    const at = (el, left, top) => Object.assign(el.style, { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
+    at(assetEls[3], 0, sideTop); // West (rel 3)
+    at(playerEls[3], 0, sideTop + assetH + gap);
+    at(assetEls[1], w - colW, sideTop); // East (rel 1)
+    at(playerEls[1], w - playerEls[1].offsetWidth, sideTop + assetH + gap);
+    at(playerEls[0], 0, selfTop); // South (rel 0)
+    at(assetEls[0], w - colW, h - assetH);
+    at(playerEls[2], northX - Math.floor(playerEls[2].offsetWidth / 2), Math.floor((topH - playerEls[2].offsetHeight) / 2)); // North (rel 2)
+    at(assetEls[2], northX + Math.floor(playerEls[2].offsetWidth / 2) + gap, 0);
 
-    const sideAvtTop = midY - avtCenterY;
-    const sideAssetTop = cy0 + Math.floor((ch - avtH) / 2) - 200;
-    const northX = Math.floor((w - 200) / 2);
-
-    const legendTop = Math.floor((topH - 160) / 2);
-    const legendBottom = legendTop + 160;
-    const player0Top = h - Math.floor((botH + avtH) / 2);
-    const vSlack = player0Top - legendBottom - 200 - avtH;
-    const vGap = vSlack >= 0 ? Math.min(8, Math.floor(vSlack / 3)) : 0;
-
-    let effSideAvtTop = sideAvtTop;
-    let effSideAssetTop = sideAssetTop;
-    if (effSideAvtTop + avtH > player0Top - vGap) {
-      effSideAvtTop = player0Top - vGap - avtH;
-    }
-    if (effSideAssetTop + 200 > effSideAvtTop - vGap) {
-      effSideAssetTop = effSideAvtTop - vGap - 200;
-    }
-    if (effSideAssetTop < legendBottom + vGap) {
-      effSideAssetTop = legendBottom + vGap;
-      if (effSideAvtTop < effSideAssetTop + 200 + vGap) {
-        effSideAvtTop = effSideAssetTop + 200 + vGap;
-      }
-    }
-
-    // West (rel 3)
-    Object.assign(playerEls[3].style, { left: "0px", top: `${effSideAvtTop}px`, height: `${avtH}px` });
-    Object.assign(assetEls[3].style, { left: "0px", top: `${effSideAssetTop}px` });
-    // East (rel 1)
-    Object.assign(playerEls[1].style, { left: `${w - 200}px`, top: `${effSideAvtTop}px`, height: `${avtH}px` });
-    Object.assign(assetEls[1].style, { left: `${w - 200}px`, top: `${effSideAssetTop}px` });
-    // South (rel 0)
-    Object.assign(playerEls[0].style, { left: "0px", top: `${player0Top}px`, height: `${avtH}px` });
-    Object.assign(assetEls[0].style, { left: `${w - 200}px`, top: `${h - Math.floor((botH + 200) / 2)}px` });
-    // North (rel 2)
-    Object.assign(playerEls[2].style, { left: `${northX}px`, top: `${Math.floor((topH - avtH) / 2)}px`, height: `${avtH}px` });
-    Object.assign(assetEls[2].style, { left: `${northX + 200}px`, top: `${Math.floor((topH - 200) / 2)}px` });
-
-    // LegendPanel (top-left), RulePanel (next to left column top), Speaker (top-right)
-    Object.assign(legendPanel.style, { left: "0px", top: `${legendTop}px` });
-    Object.assign(rulePanel.style, { left: `${cx0}px`, top: `${Math.floor((topH - 160) / 2)}px` });
-    Object.assign(speakerBtn.style, { left: `${w - 60}px`, top: "0px" });
+    at(legendPanel, 0, 0); // top left, with the scoring rules beside it
+    at(rulePanel, colW + gap, 0);
+    speakerBtn.style.left = `${w - Math.ceil(60 * box)}px`;
 
     // HandPanel (dynamic width based on available space between side columns; 114x156 hand cards)
-    currentHandPanelW = Math.max(720, Math.min(1160, w - 420));
-    const handOffset = proj(-250, -avtH, -200);
     Object.assign(handPanel.style, {
       left: `${Math.floor((w - currentHandPanelW) / 2)}px`,
-      top: `${h + handOffset - 10}px`,
+      top: `${h - 210}px`,
       width: `${currentHandPanelW}px`,
     });
     if (handButtons) Object.assign(handButtons.style, { width: `${currentHandPanelW}px` });
@@ -741,9 +698,11 @@
     }
   }
 
+  /** Fits the page to the window: below the smallest size it was drawn for, everything is scaled down. */
   function applyLayout() {
-    const DESIGN_W = 1180;
-    const DESIGN_H = 860;
+    const seated = state.yourSeat !== null && state.yourSeat !== undefined;
+    const DESIGN_W = seated ? 1120 : 1180;
+    const DESIGN_H = seated ? 800 : 860;
     const vw = window.innerWidth || document.documentElement.clientWidth || DESIGN_W;
     const vh = window.innerHeight || document.documentElement.clientHeight || DESIGN_H;
     const scale = Math.min(1, vw / DESIGN_W, vh / DESIGN_H);
@@ -756,11 +715,20 @@
       fullWindow.style.height = "100%";
       fullWindow.style.transform = "none";
     }
-    if (state.yourSeat === null || state.yourSeat === undefined) {
+    if (!seated) {
       layoutWelcome();
-    } else {
-      layoutGame();
+      return;
     }
+    // The players are as large as in Shengji, in real pixels; the boxes shrink with the screen, down to 62 %.
+    // On a low page they must also leave room for each other and for the cards on the table.
+    const avatar = Math.max(30, Math.min(0.044 * vh, 42));
+    const share = Math.max(0.62, Math.min(1, vw / 1750, vh / 1100));
+    box = Math.min(share, 1.04 * scale, (vh - 40 * scale - 1.6 * avatar) / 600) / scale;
+    gamePanel.style.setProperty("--u", String(1 / scale));
+    gamePanel.style.setProperty("--box", String(box));
+    gamePanel.style.setProperty("--top", `${30 / scale - 20}px`); // just below the language switch, which is not scaled
+    gamePanel.style.setProperty("--avatar", `${avatar / scale}px`);
+    layoutGame();
   }
   window.addEventListener("resize", applyLayout);
 
@@ -810,11 +778,16 @@
   }
 
   // ==================== CARD ELEMENT FACTORY ====================
+  // All card pictures are loaded at the start, so that none appears late in the middle of a game.
+  window.DH_CARD_PICTURES = [..."CDSH"].flatMap((suit) => [..."23456789TJQKA"].map((rank) => {
+    const img = new Image();
+    img.src = `/static/assets/CardImages/${rank}${suit}.png`;
+    return img;
+  }));
+
   function createCardElement(card, opts = {}) {
     const div = document.createElement("div");
     div.className = "card" + (opts.hand ? " card-hand" : "");
-    if (opts.disabled) div.classList.add("disabled");
-    if (opts.highlightIn) div.classList.add("card-selected-in");
     div.dataset.id = String(card.id);
     div.dataset.alias = card.alias;
 
@@ -833,12 +806,6 @@
       eff.alt = "";
       eff.draggable = false;
       div.appendChild(eff);
-    }
-
-    if (opts.masked) {
-      const mask = document.createElement("div");
-      mask.className = "card-mask";
-      div.appendChild(mask);
     }
 
     return div;
@@ -1349,8 +1316,7 @@
   function renderHandPanel() {
     const t = T();
     const mode = currentButtonMode();
-    const preselect = mode === "NONE" && canPreselectPlay();
-    const cardMode = preselect ? "PLAY" : mode;
+    const picking = cardMode();
 
     // Update midButton
     if (mode === "NONE") {
@@ -1385,13 +1351,13 @@
     const n = hand.length;
     const { step, x0 } = computeHandLayout(n);
 
-    const isInteractive = cardMode === "TRADE" || cardMode === "EXPOSE" || cardMode === "PLAY";
+    const isInteractive = picking === "TRADE" || picking === "EXPOSE" || picking === "PLAY";
     let maskSet = null; // cards that stay UNMASKED
-    if (cardMode === "PLAY") {
+    if (picking === "PLAY") {
       maskSet = C.getHintFeasibleIds(hand, state.leadCards, Array.from(selectedCardIds), state.firstRound);
-    } else if (cardMode === "EXPOSE") {
+    } else if (picking === "EXPOSE") {
       maskSet = new Set(hand.filter((c) => C.isExposable(c)).map((c) => c.id));
-    } else if (cardMode === "TRADE") {
+    } else if (picking === "TRADE") {
       maskSet = selectedCardIds.size < 3 ? new Set(hand.map((c) => c.id)) : new Set();
     } else if (!watch && (state.phase === "PLAYING" || state.phase === "ROUND_END")) {
       maskSet = new Set(); // dimmed while waiting for first lead / after playing / round end
@@ -1403,25 +1369,51 @@
       if (!handIdSet.has(id)) selectedCardIds.delete(id);
     }
 
-    cardsPanel.innerHTML = "";
+    // A card keeps its element as long as it is in the hand: a click is not lost when news from the table arrives between
+    // pressing and releasing the button, and no picture is loaded again.
+    const old = new Map();
+    cardsPanel.querySelectorAll(".card-hand").forEach((el) => old.set(el.dataset.key, el));
     hand.forEach((card, i) => {
       const isSelected = selectedCardIds.has(card.id) || highlightedTradeInIds.has(card.id);
       const isMasked = maskSet !== null && !isSelected && !maskSet.has(card.id);
-      const el = createCardElement(card, {
-        hand: true,
-        disabled: !isInteractive,
-        masked: isMasked,
-        highlightIn: highlightedTradeInIds.has(card.id),
-      });
+      const key = `${card.id}:${card.alias}:${card.exposed}`;
+      let el = old.get(key);
+      old.delete(key);
+      if (!el) {
+        el = createCardElement(card, { hand: true });
+        el.dataset.key = key;
+      }
+      el.classList.toggle("disabled", !isInteractive);
+      el.classList.toggle("card-selected-in", highlightedTradeInIds.has(card.id));
+      const mask = el.querySelector(".card-mask");
+      if (isMasked && !mask) {
+        const m = document.createElement("div");
+        m.className = "card-mask";
+        el.appendChild(m);
+      } else if (!isMasked && mask) {
+        mask.remove();
+      }
       el.style.left = `${x0 + i * step}px`;
       el.style.top = isSelected ? "0px" : "24px";
       el.style.zIndex = String(i + 1);
-      if (isInteractive) {
-        el.addEventListener("click", () => onCardClick(card, cardMode));
-      }
-      cardsPanel.appendChild(el);
+      if (cardsPanel.children[i] !== el) cardsPanel.insertBefore(el, cardsPanel.children[i] || null);
     });
+    old.forEach((el) => el.remove());
   }
+
+  /** What a click on a hand card does now; also while the others play to a trick that has been led ("PLAY" in advance). */
+  function cardMode() {
+    const mode = currentButtonMode();
+    return mode === "NONE" && canPreselectPlay() ? "PLAY" : mode;
+  }
+
+  cardsPanel.addEventListener("click", (ev) => {
+    const el = ev.target.closest(".card-hand");
+    const mode = cardMode();
+    if (!el || !["TRADE", "EXPOSE", "PLAY"].includes(mode)) return;
+    const card = (state.myHand || []).find((c) => c.id === Number(el.dataset.id));
+    if (card) onCardClick(card, mode);
+  });
 
   function onCardClick(card, mode) {
     pendingErrHtml = "";
@@ -1465,13 +1457,9 @@
       container: cardsPanel,
       cardSelector: ".card-hand",
       getId: (el) => parseInt(el.dataset.id, 10),
-      isEnabled: () => {
-        const mode = currentButtonMode();
-        return mode === "TRADE" || mode === "EXPOSE" || mode === "PLAY" || (mode === "NONE" && canPreselectPlay());
-      },
+      isEnabled: () => ["TRADE", "EXPOSE", "PLAY"].includes(cardMode()),
       onToggle: (el, cid) => {
-        const rawMode = currentButtonMode();
-        const mode = (rawMode === "NONE" && canPreselectPlay()) ? "PLAY" : rawMode;
+        const mode = cardMode();
         const card = (state.myHand || []).find((c) => c.id === cid);
         if (!card) return;
         pendingErrHtml = "";
@@ -1718,7 +1706,7 @@
       seatErrLabel.textContent = t.connErr(activeConnErrName);
     }
     updateAvatarSelection();
-    layoutWelcome();
+    applyLayout();
   }
 
   function renderGame() {
@@ -1766,7 +1754,7 @@
     renderGodPanel();
     updateDhAutoAndTimer();
     updatePageTitle();
-    layoutGame();
+    applyLayout();
   }
 
   function renderGodPanel() {

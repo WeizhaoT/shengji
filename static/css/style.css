@@ -95,8 +95,8 @@ body.mode-game {
 
 .dh-auto-wrap {
   position: absolute;
-  top: 12px;
-  right: 68px;
+  top: calc(var(--top) + 30px * var(--box) - 15px);
+  right: calc(60px * var(--box) + 8px * var(--u));
   z-index: 1500;
 }
 .dh-hud-btn {
@@ -406,6 +406,27 @@ body.mode-game {
   position: absolute;
   inset: 20px;
   background: var(--table-green);
+  /* set by applyLayout in app.js */
+  --u: 1;
+  --box: 1;
+  --top: 10px;
+  --avatar: 42px;
+}
+
+/* Boxes with a fixed inner layout, shown at --box times their drawn size */
+#legend-panel,
+#rule-panel,
+#speaker-btn,
+.asset-panel {
+  transform: scale(var(--box));
+  transform-origin: top left;
+}
+
+#helper-label,
+#big-helper-label,
+#pass-label,
+#scoreboard {
+  transform: scale(var(--box));
 }
 
 .bg-rect {
@@ -524,6 +545,7 @@ body.lang-en .legend-lbl {
 /* Speaker (60x60) */
 #speaker-btn {
   position: absolute;
+  top: var(--top);
   width: 60px;
   height: 60px;
   border: none;
@@ -539,35 +561,43 @@ body.lang-en .legend-lbl {
   filter: brightness(1.06);
 }
 
-/* PlayerPanel (200 x 200..250) */
+/* A player: avatar, name and total score, as large on the screen as in Shengji (--u: page pixels per screen pixel) */
 .player-panel {
   position: absolute;
-  width: 200px;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  column-gap: calc(8px * var(--u));
+  align-items: center;
+  width: max-content;
+  min-width: calc(200px * var(--box));
+  padding: calc(5px * var(--u)) calc(9px * var(--u));
+  background: rgba(15, 23, 42, 0.5);
+  border: calc(1.5px * var(--u)) solid rgba(255, 255, 255, 0.18);
+  border-radius: calc(11px * var(--u));
 }
 
-.player-tscore {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 200px;
-  height: 30px;
-  line-height: 30px;
-  text-align: center;
-  color: var(--yellow);
-  font-size: 18px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.player-tscore .num {
-  font-family: var(--mono-font);
+#player-2 {
+  min-width: calc(120px * var(--u));
 }
 
 .player-avatar {
-  position: absolute;
+  position: relative;
+  grid-row: 1 / 3;
+  grid-column: 1;
+  width: var(--avatar);
+  height: var(--avatar);
+  overflow: hidden;
   background-color: var(--gray);
   background-size: cover;
   background-position: center;
+  border-radius: 50%;
+  box-shadow: 0 0 0 calc(1.5px * var(--u)) rgba(255, 255, 255, 0.45);
+}
+
+.player-avatar.auto-always::after,
+.player-avatar.auto-once::after {
+  border-radius: 50%;
 }
 
 .player-avatar.disconnected {
@@ -575,20 +605,32 @@ body.lang-en .legend-lbl {
   filter: grayscale(0.8);
 }
 
+.player-name,
+.player-tscore {
+  grid-column: 2;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
 .player-name {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 200px;
-  text-align: center;
-  color: var(--text-color);
-  font-size: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  grid-row: 1;
+  max-width: calc(110px * var(--u)); /* only a very long name is cut short, never the score */
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--text-color);
+  font-size: calc(13px * var(--u));
+  font-weight: 700;
+}
+
+.player-tscore {
+  grid-row: 2;
+  color: var(--yellow);
+  font-size: calc(12px * var(--u));
+  font-weight: 700;
+}
+
+.player-tscore .num {
+  font-family: var(--mono-font);
 }
 
 /* AssetPanel (200x200) */

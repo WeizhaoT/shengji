@@ -1723,6 +1723,19 @@ class ShengjiConnectionManager(BaseConnectionManager):
             )
 
 
+CHECK_FOR_CHANGES = {"Cache-Control": "no-cache"}  # browsers keep the page but ask each time whether it has changed
+
+
+class PageFiles(StaticFiles):
+    """Otherwise a browser may go on using an old program or style sheet for hours after an update."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if path.endswith((".js", ".css", ".html")):
+            response.headers.update(CHECK_FOR_CHANGES)
+        return response
+
+
 def create_app(
     config: Optional[Union[GameConfig, ShengjiConfig]] = None,
     game_type: str = "double_hearts",
@@ -1782,12 +1795,12 @@ def create_app(
 
     @app.get("/")
     async def index():
-        return FileResponse(STATIC_DIR / "bot_table.html" if bot_delay_ms > 0 else index_file)
+        return FileResponse(STATIC_DIR / "bot_table.html" if bot_delay_ms > 0 else index_file, headers=CHECK_FOR_CHANGES)
 
     @app.get("/table")
     async def table():
         """The game page inside bot_table.html."""
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers=CHECK_FOR_CHANGES)
 
     @app.get("/health")
     async def health():
@@ -1872,7 +1885,7 @@ def create_app(
         except Exception:
             await manager.disconnect(conn_id)
 
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/static", PageFiles(directory=str(STATIC_DIR)), name="static")
     return app
 
 
